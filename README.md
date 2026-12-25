@@ -30,6 +30,15 @@ It is a separate project and is **not affiliated with, endorsed by, or distribut
 - English and Russian interface languages
 - Main window opens on the secondary monitor when one is connected
 
+## Design philosophy
+
+TypeMini deliberately uses a minimal, utilitarian Tkinter interface instead of a
+heavyweight web-based shell. The goal is predictable low overhead: when the
+local engine is unloaded, the shell itself stays small (roughly 15–20 MB of
+private memory), leaving the memory budget to the speech and language models.
+The look is intentionally simple and functional rather than flashy: keyboard-first
+dictation, clear settings, and no Electron runtime required for the UI.
+
 ## Requirements
 
 - Windows 10/11 x64
