@@ -179,6 +179,29 @@ def test_send_ctrl_v_sequence(monkeypatch):
     assert calls == [(0x11, 0), (0x56, 0), (0x56, 2), (0x11, 2)]
 
 
+def test_modifiers_currently_down(monkeypatch):
+    class FakeUser32:
+        def __init__(self, pressed):
+            self.pressed = pressed
+
+        def GetAsyncKeyState(self, vk):
+            return 0x8000 if vk in self.pressed else 0
+
+    monkeypatch.setattr(win_utils, "user32", FakeUser32(set()))
+    assert win_utils.modifiers_currently_down() is False
+    monkeypatch.setattr(win_utils, "user32", FakeUser32({0x11}))
+    assert win_utils.modifiers_currently_down() is True
+    monkeypatch.setattr(win_utils, "user32", FakeUser32({0x12}))
+    assert win_utils.modifiers_currently_down() is True
+
+    class BrokenUser32:
+        def GetAsyncKeyState(self, vk):
+            raise OSError("no access")
+
+    monkeypatch.setattr(win_utils, "user32", BrokenUser32())
+    assert win_utils.modifiers_currently_down() is False
+
+
 def test_global_hotkey_run_and_stop(monkeypatch):
     calls = []
 

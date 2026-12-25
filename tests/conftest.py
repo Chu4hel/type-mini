@@ -185,6 +185,7 @@ def app_factory(monkeypatch, tk_session):
     monkeypatch.setattr(mini_ui, "GlobalKeyHook", _FakeEventThread)
     monkeypatch.setattr(mini_ui, "list_input_devices", lambda: [])
     monkeypatch.setattr(mini_ui.wasapi_audio, "list_output_devices", lambda: [])
+    monkeypatch.setattr(mini_ui, "modifiers_currently_down", lambda: False)
 
     def _offline_update(url):
         raise RuntimeError("offline in tests")
@@ -226,6 +227,10 @@ def app_factory(monkeypatch, tk_session):
         try:
             app._cancel_open_unload()
             app.stop_engine()
+            app._shutdown_worker()
+            worker = getattr(app, "_worker_thread", None)
+            if worker is not None:
+                worker.join(timeout=2)
             if app.tray:
                 app.tray.stop()
             if app.hotkey:

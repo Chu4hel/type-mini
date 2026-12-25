@@ -3,6 +3,7 @@ import io
 import json
 import os
 import subprocess
+import threading
 import time
 from types import SimpleNamespace
 
@@ -439,67 +440,32 @@ def test_start_model_download_error_event(app_factory, root_update, monkeypatch)
     app.close_models_dialog()
 
 
-def test_download_open_model_blocking(app_factory, monkeypatch):
-    app, root, messages = app_factory(_settings(asr_provider="open"))
-    calls = []
-
-    def fake(dest, progress=None, cancel_event=None):
-        calls.append(dest)
-        if progress:
-            progress(0, 100)
-            progress(50, 100)
-            progress(100, 100)
-
-    monkeypatch.setattr(open_asr, "download_gigaam", fake)
-    app.download_open_model_blocking()
-    assert calls == [app.open_model_dir]
-    assert "скачана" in app.status.cget("text")
-
-    def broken(dest, progress=None, cancel_event=None):
-        raise RuntimeError("net down")
-
-    monkeypatch.setattr(open_asr, "download_gigaam", broken)
-    with pytest.raises(RuntimeError, match="не удалось скачать модель"):
-        app.download_open_model_blocking()
-    assert app.status.cget("text") == "Ошибка загрузки модели"
-
-
-def test_download_model_blocking_gigaedit(app_factory, monkeypatch):
+def test_download_progress_handler(app_factory):
     app, root, messages = app_factory(_settings())
-    calls = []
-
-    def fake(model_id, root_dir, progress=None):
-        calls.append((model_id, root_dir))
-        if progress:
-            progress(50, 100)
-            progress(100, 100)
-
-    monkeypatch.setattr(mini_ui.model_manager, "download_model", fake)
     app.open_models_dialog()
-    app.download_model_blocking("giga600m")
-    assert calls == [("giga600m", app.model_root)]
-    assert "скачана" in app.status.cget("text")
     root.update()
-
-    def broken(model_id, root_dir, progress=None):
-        raise RuntimeError("disk full")
-
-    monkeypatch.setattr(mini_ui.model_manager, "download_model", broken)
-    with pytest.raises(RuntimeError, match="не удалось скачать модель"):
-        app.download_model_blocking("giga600m")
-    assert app.status.cget("text") == "Ошибка загрузки модели"
+    app._handle_download_progress(("download_progress", "open", 50))
+    assert "50%" in app.status.cget("text")
+    app._handle_download_progress(("download_progress", "open", 100))
+    assert "скачана" in app.status.cget("text")
+    app._handle_download_progress(("download_progress", ("llm", "giga600m"), 25))
+    assert "25%" in app.status.cget("text")
+    app._handle_download_progress(("download_progress", ("llm", "giga600m"), 100))
+    assert "скачана" in app.status.cget("text")
+    app._handle_download_progress(("download_progress", "other", 10))
+    assert "10%" in app.status.cget("text")
     app.close_models_dialog()
 
 
 # --- транскрибация: открытый провайдер, облако, Type-движок ---
 
 
-def test_transcribe_open_success_and_llm(app_factory, monkeypatch):
+def test_transcribe_open_success_and_llm(app_factory, monkeypatch, root_update):
     app, root, messages = app_factory(_settings(asr_provider="open"))
     monkeypatch.setattr(open_asr, "is_downloaded", lambda directory: True)
     monkeypatch.setattr(open_asr, "transcribe_wav", lambda directory, path: "привет мир")
     app.transcribe("wav.wav", paste=False, source="wav", audio_path="", duration_sec=1.0)
-    assert app.text.get("1.0", "end").strip() == "привет мир"
+    root_update(root, lambda: app.text.get("1.0", "end").strip() == "привет мир")
     assert app.status.cget("text") == "Готово (GigaAM-v4)"
     assert str(app.btn_unload.cget("state")) == "normal"
     assert app._open_unload_after_id is not None
@@ -509,43 +475,36 @@ def test_transcribe_open_success_and_llm(app_factory, monkeypatch):
 
     app.llm_var.set(True)
     app.open_llm_model_var.set("test-model")
-    monkeypatch.setattr(app, "improve_text_openai", lambda text: "улучшено: " + text)
+    monkeypatch.setattr(app, "_request_openai_improvement", lambda text, url, model, language: "улучшено: " + text)
     app.transcribe("wav.wav")
-    assert app.text.get("1.0", "end").strip() == "улучшено: привет мир"
+    root_update(root, lambda: app.text.get("1.0", "end").strip() == "улучшено: привет мир")
 
 
-def test_transcribe_open_missing_model_and_autodownload(app_factory, monkeypatch):
+def test_transcribe_open_missing_model_and_autodownload(app_factory, monkeypatch, root_update):
     app, root, messages = app_factory(_settings(asr_provider="open", auto_download_models=False))
     monkeypatch.setattr(open_asr, "is_downloaded", lambda directory: False)
     app.transcribe("wav.wav")
-    assert app.status.cget("text") == "Ошибка"
+    root_update(root, lambda: any("Модель GigaAM-v4 не скачана" in message[2] for message in messages))
+    assert app.status.cget("text") == "Ошибка распознавания"
     assert any("Модель GigaAM-v4 не скачана" in message[2] for message in messages)
 
     app.auto_download_var.set(True)
     downloaded = []
-    monkeypatch.setattr(app, "download_open_model_blocking", lambda: downloaded.append(1))
-    monkeypatch.setattr(open_asr, "transcribe_wav", lambda directory, path: "готово")
-    app.transcribe("wav.wav")
-    assert downloaded == [1]
-    assert app.text.get("1.0", "end").strip() == "готово"
 
+    def fake_download(dest, progress=None, cancel_event=None):
+        downloaded.append(dest)
+        if progress:
+            progress(0, 100)
+            progress(100, 100)
 
-def test_transcribe_open_missing_model_auto_download_enabled_direct(app_factory, monkeypatch):
-    app, root, messages = app_factory(_settings(asr_provider="open"))
-    monkeypatch.setattr(open_asr, "is_downloaded", lambda directory: False)
-    downloaded = []
-
-    def fake_download():
-        downloaded.append(1)
-
-    monkeypatch.setattr(app, "download_open_model_blocking", fake_download)
+    monkeypatch.setattr(open_asr, "download_gigaam", fake_download)
     monkeypatch.setattr(open_asr, "transcribe_wav", lambda directory, path: "после загрузки")
     app.transcribe("wav.wav")
-    assert downloaded == [1]
-    assert app.text.get("1.0", "end").strip() == "после загрузки"
+    root_update(root, lambda: app.text.get("1.0", "end").strip() == "после загрузки")
+    assert downloaded == [app.open_model_dir]
 
 
-def test_transcribe_cloud_success_and_errors(app_factory, make_http_server, tmp_path, monkeypatch):
+def test_transcribe_cloud_success_and_errors(app_factory, make_http_server, tmp_path, monkeypatch, root_update):
     received = {}
 
     def handler(request):
@@ -566,7 +525,7 @@ def test_transcribe_cloud_success_and_errors(app_factory, make_http_server, tmp_
     app.cloud_key_var.set("secret")
     app.language_var.set("ru")
     app.transcribe(str(sample), paste=False, source="wav")
-    assert app.text.get("1.0", "end").strip() == "облачный текст"
+    root_update(root, lambda: app.text.get("1.0", "end").strip() == "облачный текст")
     assert app.status.cget("text") == "Готово (облачный API)"
     body = received["body"]
     assert b'name="model"' in body and b"whisper-1" in body
@@ -589,14 +548,19 @@ def test_transcribe_cloud_success_and_errors(app_factory, make_http_server, tmp_
     with pytest.raises(RuntimeError, match="не удалось связаться с облачным API"):
         app.transcribe_cloud(str(sample))
 
+    # ошибка облака через асинхронный путь
+    app.transcribe(str(sample))
+    root_update(root, lambda: any("не удалось связаться" in message[2] for message in messages))
+    assert app.status.cget("text") == "Ошибка распознавания"
 
-def test_transcribe_type_engine_success_and_errors(app_factory, monkeypatch):
+
+def test_transcribe_type_engine_success_and_errors(app_factory, monkeypatch, root_update):
     app, root, messages = app_factory(_settings())
     app.proc = FakeProc(text="готово", asr="готово")
     app.llm_active = False
     app.llm_error = None
     app.transcribe("x.wav", paste=False, source="wav")
-    assert app.text.get("1.0", "end").strip() == "готово"
+    root_update(root, lambda: app.text.get("1.0", "end").strip() == "готово")
     assert "Движок готов (PID 4242)" in app.status.cget("text")
     assert "LLM выкл" in app.status.cget("text")
     written = app.proc.stdin.getvalue()
@@ -604,18 +568,18 @@ def test_transcribe_type_engine_success_and_errors(app_factory, monkeypatch):
 
     app.proc = FakeProc(ok=False, error="boom")
     app.transcribe("x.wav", paste=False)
+    root_update(root, lambda: any("boom" in message[2] for message in messages))
     assert app.status.cget("text") == "Ошибка распознавания"
-    assert any("boom" in message[2] for message in messages)
 
     app.proc = None
 
-    def broken_engine():
+    def broken_engine(config, progress=None):
         raise RuntimeError("движок не запустился")
 
-    monkeypatch.setattr(app, "start_engine", broken_engine)
+    monkeypatch.setattr(app, "_engine_start_blocking", broken_engine)
     app.transcribe("x.wav")
-    assert app.status.cget("text") == "Ошибка"
-    assert any("движок не запустился" in message[2] for message in messages)
+    root_update(root, lambda: any("движок не запустился" in message[2] for message in messages))
+    assert app.status.cget("text") == "Ошибка распознавания"
 
 
 def test_improve_text_openai(app_factory, make_http_server):
@@ -661,7 +625,7 @@ def test_improve_text_openai(app_factory, make_http_server):
         app.improve_text_openai("x")
 
 
-def test_process_current_text_open_mode(app_factory, monkeypatch):
+def test_process_current_text_open_mode(app_factory, monkeypatch, root_update):
     app, root, messages = app_factory(_settings(asr_provider="open"))
     app.text.delete("1.0", "end")
     app.process_current_text()
@@ -677,53 +641,59 @@ def test_process_current_text_open_mode(app_factory, monkeypatch):
     assert len([message for message in messages if "LLM-улучшение выключено" in message[2]]) == 2
 
     app.open_llm_model_var.set("test-model")
-    monkeypatch.setattr(app, "improve_text_openai", lambda text: "улучшено")
+    monkeypatch.setattr(app, "_request_openai_improvement", lambda text, url, model, language: "улучшено")
     app.process_current_text()
-    assert app.text.get("1.0", "end").strip() == "улучшено"
+    root_update(root, lambda: app.text.get("1.0", "end").strip() == "улучшено")
     assert app.status.cget("text") == "Готово (GigaAM-v4)"
     assert history_store.load_history()[0]["source"] == "llm"
 
-    def broken(text):
+    def broken(text, url, model, language):
         raise RuntimeError("llm down")
 
-    monkeypatch.setattr(app, "improve_text_openai", broken)
+    monkeypatch.setattr(app, "_request_openai_improvement", broken)
     app.process_current_text()
+    root_update(root, lambda: any("llm down" in message[2] for message in messages))
     assert app.status.cget("text") == "Ошибка LLM"
-    assert any("llm down" in message[2] for message in messages)
 
 
-def test_process_current_text_type_mode(app_factory, monkeypatch):
+def test_process_current_text_type_mode(app_factory, monkeypatch, root_update):
     app, root, messages = app_factory(_settings())
     app.text.delete("1.0", "end")
     app.process_current_text()
     assert any("Сначала распознайте" in message[2] for message in messages)
 
     app.text.insert("1.0", "исходный текст")
+    app.llm_var.set(False)
+    app.process_current_text()
+    assert any("LLM-улучшение выключено" in message[2] for message in messages)
+
+    app.llm_var.set(True)
     app.proc = FakeProc(text="ответ")
     app.llm_active = False
     app.llm_error = None
     app.process_current_text()
-    assert any("LLM-улучшение выключено" in message[2] for message in messages)
+    root_update(root, lambda: len([m for m in messages if "LLM-улучшение выключено" in m[2]]) == 2)
+    assert app.status.cget("text") == "Движок готов (PID 4242) · автовыгрузка через 120 с · LLM выкл"
 
     app.llm_active = True
     app.process_current_text()
-    assert app.text.get("1.0", "end").strip() == "ответ"
+    root_update(root, lambda: app.text.get("1.0", "end").strip() == "ответ")
     assert history_store.load_history()[0]["source"] == "llm"
-    assert "Движок готов" in app.status.cget("text")
+    assert "LLM вкл (giga600m)" in app.status.cget("text")
 
     app.proc = FakeProc(ok=False, error="llm fail")
     app.process_current_text()
+    root_update(root, lambda: any("llm fail" in message[2] for message in messages))
     assert app.status.cget("text") == "Ошибка LLM"
-    assert any("llm fail" in message[2] for message in messages)
 
-    def broken_engine():
+    def broken_engine(config, progress=None):
         raise RuntimeError("engine down")
 
-    monkeypatch.setattr(app, "start_engine", broken_engine)
+    monkeypatch.setattr(app, "_engine_start_blocking", broken_engine)
     app.proc = None
     app.process_current_text()
+    root_update(root, lambda: any("engine down" in message[2] for message in messages))
     assert app.status.cget("text") == "Ошибка LLM"
-    assert any("engine down" in message[2] for message in messages)
 
 
 # --- выгрузка по простою, запуск/остановка движка ---
@@ -804,8 +774,9 @@ class EngineProc(FakeProc):
         return self._stdout_lines.pop(0) if self._stdout_lines else ""
 
 
-def test_start_engine_success_and_errors(app_factory, monkeypatch, tmp_path):
+def test_engine_start_blocking_success_and_errors(app_factory, monkeypatch):
     app, root, messages = app_factory(_settings())
+    config = app._type_engine_config()
     ready_line = json.dumps({"type": "ready", "pid": 555, "llm": True, "llm_model": "giga600m", "llm_error": None}) + "\n"
     proc = EngineProc(["engine noise\n", ready_line])
     captured = {}
@@ -815,48 +786,49 @@ def test_start_engine_success_and_errors(app_factory, monkeypatch, tmp_path):
         return proc
 
     monkeypatch.setattr(mini_ui.subprocess, "Popen", fake_popen)
-    assert app.start_engine() is True
+    info = app._engine_start_blocking(config)
     assert app.proc is proc
+    assert info["pid"] == proc.pid
     assert app.llm_active is True
     assert app.llm_active_model == "giga600m"
     assert captured["env"]["TYPE_LLM_ENABLED"] == "0"
     assert captured["env"]["TYPE_LLM_MODEL"] == "giga600m"
-    assert "LLM вкл (giga600m)" in app.status.cget("text")
-    assert str(app.btn_unload.cget("state")) == "normal"
-    assert app.start_engine() is True
+    # Повторный вызов при живом процессе не запускает новый.
+    assert app._engine_start_blocking(config)["pid"] == proc.pid
 
     app.proc = None
     error_proc = EngineProc([json.dumps({"type": "error", "error": "bad"}) + "\n"])
     monkeypatch.setattr(mini_ui.subprocess, "Popen", lambda *args, **kwargs: error_proc)
     with pytest.raises(RuntimeError, match="движок ответил"):
-        app.start_engine()
+        app._engine_start_blocking(config)
     assert app.proc is None
 
     empty_proc = EngineProc([])
     monkeypatch.setattr(mini_ui.subprocess, "Popen", lambda *args, **kwargs: empty_proc)
     with pytest.raises(RuntimeError, match="не запустился"):
-        app.start_engine()
+        app._engine_start_blocking(config)
     assert app.proc is None
 
 
-def test_start_engine_model_download_and_layout_error(app_factory, monkeypatch, tmp_path):
+def test_engine_start_blocking_model_and_layout_errors(app_factory, monkeypatch, tmp_path):
     app, root, messages = app_factory(_settings(
         llm_enabled=True, auto_download_models=False, model_root=str(tmp_path / "mroot"),
     ))
+    config = app._type_engine_config()
     monkeypatch.setattr(mini_ui.subprocess, "Popen", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no spawn")))
     with pytest.raises(RuntimeError, match="не скачана"):
-        app.start_engine()
+        app._engine_start_blocking(config)
 
     downloaded = []
 
-    def fake_download(model_id):
+    def fake_download(model_id, root_dir, progress=None):
         downloaded.append(model_id)
         raise RuntimeError("stop-after-download")
 
-    app.auto_download_var.set(True)
-    monkeypatch.setattr(app, "download_model_blocking", fake_download)
+    config["auto_download"] = True
+    monkeypatch.setattr(mini_ui.model_manager, "download_model", fake_download)
     with pytest.raises(RuntimeError, match="stop-after-download"):
-        app.start_engine()
+        app._engine_start_blocking(config)
     assert downloaded == ["giga600m"]
 
     def broken_layout(root_dir):
@@ -864,8 +836,74 @@ def test_start_engine_model_download_and_layout_error(app_factory, monkeypatch, 
 
     monkeypatch.setattr(mini_ui.model_manager, "ensure_layout", broken_layout)
     with pytest.raises(RuntimeError, match="папка моделей: layout fail"):
-        app.start_engine()
-    assert app.status.cget("text") == "Ошибка папки моделей"
+        app._engine_start_blocking(config)
+
+
+def test_warmup_runs_in_worker_and_reports_ready(app_factory, monkeypatch, root_update):
+    app, root, messages = app_factory(_settings())
+    ready_line = json.dumps({"type": "ready", "pid": 777, "llm": False, "llm_model": None, "llm_error": None}) + "\n"
+    proc = EngineProc([ready_line])
+    proc.pid = 777
+    monkeypatch.setattr(mini_ui.subprocess, "Popen", lambda *args, **kwargs: proc)
+    app.start_audio_capture = lambda: None
+    app.stop_audio_capture = lambda: b""
+    app.toggle_recording()
+    assert app.recording is True
+    root_update(root, lambda: app.proc is proc)
+    root_update(root, lambda: "движок готов (PID 777)" in app.status.cget("text"))
+    assert str(app.btn_unload.cget("state")) == "normal"
+    app.recording = False
+    app.proc = None
+
+
+def test_warmup_downloads_llm_model_with_progress(app_factory, monkeypatch, root_update, tmp_path):
+    app, root, messages = app_factory(_settings(
+        llm_enabled=True, auto_download_models=True, model_root=str(tmp_path / "mroot"),
+    ))
+    downloaded = []
+
+    def fake_download(model_id, root_dir, progress=None):
+        downloaded.append((model_id, root_dir))
+        if progress:
+            progress(0, 100)
+            progress(50, 100)
+            progress(100, 100)
+
+    monkeypatch.setattr(mini_ui.model_manager, "download_model", fake_download)
+    ready_line = json.dumps({"type": "ready", "pid": 888, "llm": True, "llm_model": "giga600m", "llm_error": None}) + "\n"
+    proc = EngineProc([ready_line])
+    proc.pid = 888
+    monkeypatch.setattr(mini_ui.subprocess, "Popen", lambda *args, **kwargs: proc)
+    app.start_audio_capture = lambda: None
+    app.stop_audio_capture = lambda: b""
+    app.toggle_recording()
+    root_update(root, lambda: app.proc is proc)
+    root_update(root, lambda: "движок готов (PID 888)" in app.status.cget("text"))
+    assert downloaded == [("giga600m", str(tmp_path / "mroot"))]
+    assert app.llm_active is True
+    assert app.llm_active_model == "giga600m"
+    app.recording = False
+    app._handle_engine_ready()
+    assert "LLM вкл (giga600m)" in app.status.cget("text")
+    app.proc = None
+
+
+def test_warmup_failure_stops_recording(app_factory, monkeypatch, root_update):
+    app, root, messages = app_factory(_settings(asr_provider="type"))
+    stopped = []
+    app.start_audio_capture = lambda: None
+    app.stop_audio_capture = lambda: stopped.append(1) or b""
+
+    def broken(config, progress=None):
+        raise RuntimeError("engine down")
+
+    monkeypatch.setattr(app, "_engine_start_blocking", broken)
+    app.toggle_recording()
+    assert app.recording is True
+    root_update(root, lambda: any("engine down" in message[2] for message in messages))
+    assert app.recording is False
+    assert stopped == [1]
+    assert app.status.cget("text") == "Ошибка"
 
 
 def test_set_ready_status_variants(app_factory):
@@ -1172,7 +1210,7 @@ def test_audio_capture_paths(app_factory, monkeypatch):
     assert app.stop_audio_capture() == b""
 
 
-def test_toggle_recording_flow(app_factory, monkeypatch):
+def test_toggle_recording_flow(app_factory, monkeypatch, root_update):
     app, root, messages = app_factory(_settings(asr_provider="open", save_audio=False))
     app.start_audio_capture = lambda: None
     app.stop_audio_capture = lambda: b"\x01\x00" * 1600
@@ -1202,16 +1240,17 @@ def test_toggle_recording_flow(app_factory, monkeypatch):
     app.start_audio_capture = lambda: None
     app.stop_audio_capture = lambda: b""
 
-    def broken_engine():
+    def broken_engine(config, progress=None):
         raise RuntimeError("engine down")
 
-    monkeypatch.setattr(app, "start_engine", broken_engine)
+    monkeypatch.setattr(app, "_engine_start_blocking", broken_engine)
     app.toggle_recording()
+    assert app.recording is True
+    root_update(root, lambda: any("engine down" in message[2] for message in messages))
     assert app.recording is False
-    assert any("engine down" in message[2] for message in messages)
 
 
-def test_toggle_meeting_flow(app_factory, monkeypatch, tmp_path):
+def test_toggle_meeting_flow(app_factory, monkeypatch, tmp_path, root_update):
     app, root, messages = app_factory(_settings(asr_provider="open", save_audio=True, audio_dir=str(tmp_path / "audio")))
     app.start_audio_capture = lambda: None
     app.stop_audio_capture = lambda: b"\x02\x00" * 1600
@@ -1244,13 +1283,14 @@ def test_toggle_meeting_flow(app_factory, monkeypatch, tmp_path):
     app.start_audio_capture = lambda: None
     app.stop_audio_capture = lambda: b""
 
-    def broken_engine():
+    def broken_engine(config, progress=None):
         raise RuntimeError("engine down")
 
-    monkeypatch.setattr(app, "start_engine", broken_engine)
+    monkeypatch.setattr(app, "_engine_start_blocking", broken_engine)
     app.toggle_meeting()
+    assert app.meeting_recording is True
+    root_update(root, lambda: any("engine down" in message[2] for message in messages))
     assert app.meeting_recording is False
-    assert any("engine down" in message[2] for message in messages)
 
     app.recording = True
     app.toggle_meeting()
@@ -1703,3 +1743,159 @@ def test_language_switch_updates_widgets(app_factory):
     assert app.ui_language == "ru"
     assert app.btn_wav.cget("text") == "Распознать WAV…"
     assert app.asr_provider_var.get() == "Открытая GigaAM-v4 (MIT)"
+
+
+def test_poll_events_worker_events(app_factory, monkeypatch):
+    app, root, messages = app_factory(_settings())
+    calls = []
+    monkeypatch.setattr(app, "_handle_transcribe_done", lambda event: calls.append(("transcribe", event[2])))
+    monkeypatch.setattr(app, "_handle_llm_done", lambda event: calls.append(("llm", event[2])))
+    monkeypatch.setattr(app, "_handle_engine_ready", lambda: calls.append(("ready",)))
+    monkeypatch.setattr(app, "_handle_engine_failed", lambda message: calls.append(("failed", message)))
+    monkeypatch.setattr(app, "_handle_engine_stopped", lambda: calls.append(("stopped",)))
+    monkeypatch.setattr(app, "_handle_download_progress", lambda event: calls.append(("progress", event[2])))
+    app.events.put(("transcribe_done", {}, "t", "", None))
+    app.events.put(("llm_done", {}, "l", None, None))
+    app.events.put(("engine_ready",))
+    app.events.put(("engine_failed", "boom"))
+    app.events.put(("engine_stopped",))
+    app.events.put(("download_progress", "open", 42))
+    app.events.put(("worker_error", "oops"))
+    app._poll_events()
+    assert calls == [
+        ("transcribe", "t"),
+        ("llm", "l"),
+        ("ready",),
+        ("failed", "boom"),
+        ("stopped",),
+        ("progress", 42),
+    ]
+    assert any("oops" in message[2] for message in messages)
+    assert app.status.cget("text") == "Ошибка"
+
+
+def test_engine_ready_and_stopped_ui(app_factory):
+    app, root, messages = app_factory(_settings())
+    app.proc = SimpleNamespace(pid=42, poll=lambda: None)
+    app.llm_active = False
+    app.llm_error = None
+    app.btn_unload.config(state="disabled")
+    app.recording = True
+    app._handle_engine_ready()
+    assert str(app.btn_unload.cget("state")) == "normal"
+    assert "● Запись… движок готов (PID 42)" in app.status.cget("text")
+    app.recording = False
+    app.meeting_recording = True
+    app._handle_engine_ready()
+    assert "● Запись встречи… движок готов (PID 42)" in app.status.cget("text")
+    app.meeting_recording = False
+    app._handle_engine_ready()
+    assert "Движок готов (PID 42)" in app.status.cget("text")
+    assert "LLM выкл" in app.status.cget("text")
+
+    app._pending_transcripts = 1
+    app.status.config(text="Распознаю…")
+    app._handle_engine_ready()
+    assert app.status.cget("text") == "Распознаю…"
+    app._pending_transcripts = 0
+
+    app._handle_engine_stopped()
+    assert str(app.btn_unload.cget("state")) == "disabled"
+    assert app.status.cget("text") == "Движок выгружен"
+    app.status.config(text="запись идёт")
+    app.recording = True
+    app._handle_engine_stopped()
+    assert app.status.cget("text") == "запись идёт"
+    app.recording = False
+
+
+def test_paste_waits_for_modifiers_release(app_factory, monkeypatch):
+    app, root, messages = app_factory(_settings())
+    state = {"down": True}
+    monkeypatch.setattr(mini_ui, "modifiers_currently_down", lambda: state["down"])
+    sent = []
+    monkeypatch.setattr(mini_ui, "send_ctrl_v", lambda: sent.append(1))
+    app.auto_paste_var.set(True)
+
+    app.paste_text("A")
+    app.paste_text("B")
+    assert sent == []
+    assert app._paste_retry_id is not None
+    assert app._paste_pending == ["A", "B"]
+    assert app.root.clipboard_get() == "B"
+
+    state["down"] = False
+    app._retry_paste_queue()
+    assert sent == [1]
+    assert app.root.clipboard_get() == "A"
+    assert app._paste_pending == ["B"]
+    assert app._paste_retry_id is not None
+
+    app._retry_paste_queue()
+    assert sent == [1, 1]
+    assert app.root.clipboard_get() == "B"
+    assert app._paste_pending == []
+    assert app._paste_retry_id is None
+
+
+def test_second_recording_starts_immediately_while_first_transcription_runs(app_factory, monkeypatch, root_update):
+    app, root, messages = app_factory(_settings(asr_provider="type", save_audio=False))
+    gate = threading.Event()
+    engine_started = []
+
+    class SlowProc(FakeProc):
+        def __init__(self):
+            super().__init__(pid=900)
+            self.stdout = self
+            self.stderr = None
+
+        def readline(self):
+            commands = [json.loads(line) for line in self.stdin.getvalue().splitlines() if line.strip()]
+            command = commands[-1] if commands else {}
+            return json.dumps({
+                "type": "result", "id": command.get("id"), "ok": True,
+                "text": "текст " + os.path.basename(str(command.get("wav", ""))), "asrText": "",
+            }) + "\n"
+
+    def slow_start(config, progress=None):
+        engine_started.append(True)
+        gate.wait(5)
+        app.proc = SlowProc()
+        app.llm_active = False
+        app.llm_error = None
+        return app._engine_info()
+
+    monkeypatch.setattr(app, "_engine_start_blocking", slow_start)
+
+    capture_events = []
+    app.start_audio_capture = lambda: capture_events.append("start")
+    app.stop_audio_capture = lambda: capture_events.append("stop") or (b"\x01\x00" * 1600)
+
+    # Пользователь: старт записи 1 -> стоп до пробуждения модели -> сразу старт записи 2.
+    app.events.put("hotkey")
+    app.events.put("hotkey")
+    app.events.put("hotkey")
+    root_update(root, lambda: app.recording and capture_events == ["start", "stop", "start"])
+    # Запись 2 уже реально идёт, хотя движок ещё не проснулся и первый текст ещё не готов.
+    assert app.recording is True
+    assert len(engine_started) == 1
+    assert app.text.get("1.0", "end").strip() == ""
+
+    gate.set()
+    root_update(root, lambda: len(history_store.load_history()) == 1)
+    # Первый текст применён и вставлен, пока запись 2 ещё продолжается.
+    assert app.recording is True
+    first_text = app.text.get("1.0", "end").strip()
+    assert first_text.startswith("текст ")
+    assert app._pending_transcripts == 0
+
+    # Останавливаем запись 2 и получаем второй текст.
+    app.events.put("hotkey")
+    root_update(root, lambda: not app.recording)
+    root_update(root, lambda: len(history_store.load_history()) == 2)
+    entries = history_store.load_history()
+    assert entries[1]["text"] == first_text
+    assert entries[0]["text"].startswith("текст ")
+    assert entries[0]["text"] != entries[1]["text"]
+    root_update(root, lambda: "Движок готов (PID 900)" in app.status.cget("text"))
+    app.proc = None
