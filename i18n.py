@@ -322,6 +322,9 @@ TRANSLATIONS = {
     "сервер прислал файл больше ожидаемого": "the server sent a larger file than expected",
     "нужен несжатый PCM WAV": "an uncompressed PCM WAV is required",
     "неподдерживаемая разрядность WAV": "unsupported WAV bit depth",
+    "Короткий звуковой сигнал в начале и в конце записи.": "A short sound cue at the start and end of recording.",
+    "Язык интерфейса оболочки: русский или английский. Переключается сразу, без перезапуска.": "Shell interface language: Russian or English. Switches instantly without restart.",
+    "Выбрать локальный файл календаря в формате .ics (например, экспорт из Google Календаря, Outlook или Яндекс Календаря).": "Choose a local .ics calendar file (for example an export from Google Calendar, Outlook, or Yandex Calendar).",
 }
 
 PHRASES = [
