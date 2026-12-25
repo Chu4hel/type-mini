@@ -1,0 +1,62 @@
+name: Feature request
+description: Suggest an idea or improvement for TypeMini
+title: "[Feature]: "
+labels: ["enhancement"]
+assignees: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an improvement. Please describe the problem first, not only the proposed implementation.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What problem are you trying to solve? Who does it affect?
+      placeholder: I often dictate ... and it is inconvenient to ...
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior or feature you would like.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other approaches, workarounds, or related tools.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - UI / settings
+        - Local speech recognition
+        - Local LLM (GigaEdit)
+        - Cloud transcription
+        - Audio input / system audio
+        - History / notes / semantic search
+        - Calendar
+        - Custom dictionary
+        - Models / downloader
+        - Startup / tray / hotkeys
+        - Localization
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
+      description: Mockups, examples, constraints, or prior discussion. Do not attach secrets or original model binaries.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true

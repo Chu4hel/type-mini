@@ -1,0 +1,41 @@
+name: Question
+description: Ask a usage or development question about TypeMini
+title: "[Question]: "
+labels: ["question"]
+assignees: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For setup questions, include your Windows, Python, Node.js, and original Type versions. For security issues, use the private security link on the issue chooser instead.
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What are you trying to do and what is unclear?
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: What have you tried?
+      description: Commands, settings, documentation sections, and results.
+  - type: input
+    id: version
+    attributes:
+      label: TypeMini version or commit
+      placeholder: 0.1.0 or commit hash
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: Windows version, Python, Node.js, original Type version
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I read README.md and CONTRIBUTING.md and searched existing issues.
+          required: true
+        - label: I removed API keys, personal transcripts/audio, and original Type binaries/models from this question.
+          required: true

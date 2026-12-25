@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/Chu4hel/type-mini/security/advisories/new
+    about: Please report security vulnerabilities privately, not as public issues.
+  - name: Questions and support
+    url: https://github.com/Chu4hel/type-mini/blob/main/SUPPORT.md
+    about: Read the support and troubleshooting guidance before opening an issue.

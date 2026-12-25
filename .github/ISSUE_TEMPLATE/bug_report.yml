@@ -1,0 +1,100 @@
+name: Bug report
+description: Report a bug or unexpected behavior in TypeMini
+title: "[Bug]: "
+labels: ["bug"]
+assignees: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please do not include API keys, personal transcripts/audio, or model binaries.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear and concise description of the bug.
+      placeholder: Describe the problem and its impact.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: How can the issue be reproduced?
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - UI / settings
+        - Local speech recognition
+        - Local LLM (GigaEdit)
+        - Cloud transcription
+        - Audio input / system audio
+        - History / notes / search
+        - Calendar
+        - Custom dictionary
+        - Models / downloader
+        - Packaging / startup / tray
+        - Localization
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: TypeMini version or commit
+      placeholder: 0.1.0 or commit hash
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2 x64
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      placeholder: 3.13.0
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version
+      placeholder: 22.17.0
+  - type: input
+    id: original-type
+    attributes:
+      label: Original Type / GigaType version
+      placeholder: Version or build number, if known
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Remove secrets, personal audio, transcripts, and model files before attaching.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: I removed API keys, personal data, and original Type binaries/models from this report.
+          required: true
