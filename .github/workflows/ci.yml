@@ -31,6 +31,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          pip install -r requirements-dev.txt
 
       - name: Python syntax check
         run: python -m compileall -q .
@@ -43,8 +44,14 @@ jobs:
         run: |
           python -c "import i18n; i18n.set_language('en'); assert i18n.tr('Распознать WAV…') == 'Transcribe WAV…'; print('i18n ok')"
 
+      - name: Python tests with coverage
+        run: pytest --cov=. --cov-report=term-missing --cov-fail-under=80 --timeout=120
+
       - name: Node sidecar syntax check
         run: node --check engine.cjs
+
+      - name: Node sidecar tests
+        run: node --test tests/engine.test.cjs
 
       - name: Check repository hygiene
         shell: pwsh
