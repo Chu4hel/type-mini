@@ -1,18 +1,22 @@
 # TypeMini
 
-**TypeMini** is a lightweight, unofficial desktop shell for local dictation and meeting notes built around the GigaType/GigaAM engine installed with the original **Type** application.
+**TypeMini** is a lightweight, unofficial desktop shell for local dictation and meeting notes built around the open **GigaAM v4** speech recognition models and the GigaType/GigaEdit engine installed with the original **Type** application.
 
 It is a separate project and is **not affiliated with, endorsed by, or distributed by** the authors of Type, GigaType, GigaAM, Sber, or OpenWhispr.
 
 > **No original binaries or model weights are included in this repository.**  
-> You must install the original Type application separately (or otherwise obtain a licensed copy of its `gigatype_runtime.node` and models) and point TypeMini at it. Model weights and the native runtime remain subject to their own licenses and terms.
+> TypeMini can use either the original Type application's `gigatype_runtime.node` (if installed) or the open, MIT-licensed GigaAM v4 ONNX model downloaded from Hugging Face into the user's model folder. Model weights remain subject to their own licenses and terms.
 
 ## Features
 
-- Local speech recognition with the GigaType/GigaAM native runtime
-- Local GigaEdit LLM post-processing, with a choice between:
+- Local speech recognition with a choice of providers:
+  - **Open GigaAM-v4** — MIT-licensed ONNX build of GigaAM v4 e2e RNN-T published by the GigaAM authors in `ai-sage/GigaEdge-Models` on Hugging Face (~237 MB, runs with `onnxruntime`, no Type installation required)
+  - **Installed Type** — the native `gigatype_runtime.node` and bundled GigaAM model from the original Type application
+- First-run dialog to pick the recognition engine; can be changed later in settings
+- Local GigaEdit LLM post-processing (Type engine), with a choice between:
   - **Light** — `giga600m` (`llm_small`), faster
   - **Accurate** — `giga3b`, more accurate but requires a ~1.9 GB download
+- Optional text post-processing through any OpenAI-compatible server (for example Ollama or `llama.cpp` with GigaChat 3 Lightning)
 - Optional OpenAI-compatible cloud transcription API
 - Audio source selection:
   - microphone (selectable input device)
@@ -43,11 +47,14 @@ dictation, clear settings, and no Electron runtime required for the UI.
 
 - Windows 10/11 x64
 - Python 3.10+ (tested with Python 3.13)
-- Node.js 22+ (tested with Node 22.17)
-- Installed original Type application providing `resources/bin/gigatype_runtime.node` and the bundled `resources/gigatype-model` layout
+- Node.js 22+ (tested with Node 22.17) — needed only for the installed-Type engine and GigaEdit LLM
+- One of:
+  - the open GigaAM-v4 ONNX model downloaded from Hugging Face (~237 MB, MIT), or
+  - the installed original Type application providing `resources/bin/gigatype_runtime.node` and the bundled `resources/gigatype-model` layout
 - Python packages:
-  - `numpy` — required for WASAPI/system audio capture and semantic search
-  - `onnxruntime` and `tokenizers` — required only for local semantic search
+  - `numpy` — required for WASAPI/system audio capture, open GigaAM-v4 features and semantic search
+  - `onnxruntime` — required for the open GigaAM-v4 provider and local semantic search
+  - `tokenizers` — required only for local semantic search
 
 Install Python dependencies:
 
@@ -78,7 +85,28 @@ Optional environment variables:
 | `TYPE_EMBEDDING_DIR` | Folder with local MiniLM `model.onnx` and `tokenizer.json` for semantic search |
 | `NODE_EXE` | Path to the Node.js executable |
 
-All other settings are stored locally in `%APPDATA%\TypeMini\settings.json`.
+All other settings are stored locally in `%APPDATA%\TypeMini\settings.json`. Relevant recognition keys:
+
+| Setting | Purpose |
+|---|---|
+| `asr_provider` | `open` — open GigaAM-v4 ONNX model; `type` — installed Type engine |
+| `open_model_dir` | Folder for the open GigaAM-v4 model (`%APPDATA%\TypeMini\models\gigaam-v4` by default) |
+| `open_llm_url` | OpenAI-compatible server base URL for open-mode LLM post-processing |
+| `open_llm_model` | Model name on that server (empty = LLM post-processing disabled) |
+
+### Open GigaAM-v4 model
+
+The open provider downloads the MIT-licensed ONNX model files (`model.onnx`,
+`model.weights`, `vocab.txt`, `config.yaml`) from
+[`ai-sage/GigaEdge-Models`](https://huggingface.co/ai-sage/GigaEdge-Models)
+(Hugging Face) with resume and SHA-256 verification. Recognition runs on
+`onnxruntime` only; no Type binary is required. Long recordings are split into
+15–20 s chunks at pauses before recognition.
+
+The optional open-mode LLM post-processing expects an OpenAI-compatible
+`/chat/completions` endpoint, for example Ollama or `llama.cpp` serving
+[`ai-sage/GigaChat3-10B-A1.8B-GGUF`](https://huggingface.co/ai-sage/GigaChat3-10B-A1.8B-GGUF)
+(MIT).
 
 ## Running
 
@@ -86,14 +114,25 @@ All other settings are stored locally in `%APPDATA%\TypeMini\settings.json`.
 python mini_ui.py
 ```
 
-On first launch, the default dictation hotkey is `Ctrl+Alt+Space`. A single press starts recording; a second press stops it and transcribes the audio. The recognized text is shown in the window and, if enabled, pasted into the active window.
+On first launch, choose the recognition engine: the installed Type engine (if
+Type is present) or the open GigaAM-v4 model. With auto-download enabled, the
+open model is downloaded in the background when selected.
+
+The default dictation hotkey is `Ctrl+Alt+Space`. A single press starts recording; a second press stops it and transcribes the audio. The recognized text is shown in the window and, if enabled, pasted into the active window.
 
 ## Privacy and local data
 
-- Local recognition and local LLM processing do not send audio or text to the network.
-- Cloud transcription is opt-in and sends audio only to the endpoint configured by the user.
+- Local recognition (open GigaAM-v4 or installed Type) and local LLM processing do not send audio or text to the network.
+- Downloading the open GigaAM-v4 model is a one-time request to Hugging Face; recognition itself stays offline.
+- Cloud transcription and the optional OpenAI-compatible LLM server are opt-in and send data only to the endpoint configured by the user.
 - API keys, settings, history, custom words, notes, and audio are stored locally under `%APPDATA%\TypeMini`.
 - No user data, API keys, models, or binaries are committed to this repository.
+
+## Third-party models
+
+- [GigaAM v4](https://huggingface.co/ai-sage/GigaAM-v4) — speech recognition model by Salute Developers, MIT License ([source](https://github.com/salute-developers/GigaAM)).
+- [GigaEdge-Models](https://huggingface.co/ai-sage/GigaEdge-Models) — official ONNX build of GigaAM v4 e2e RNN-T, MIT License. Downloaded separately, not bundled.
+- [GigaChat 3 Lightning GGUF](https://huggingface.co/ai-sage/GigaChat3-10B-A1.8B-GGUF) — optional LLM for post-processing via an OpenAI-compatible server, MIT License.
 
 ## Development and commits
 

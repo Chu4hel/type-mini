@@ -8,6 +8,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Added
 
+- Open speech recognition provider: GigaAM v4 e2e RNN-T ONNX model (MIT) downloaded from Hugging Face (`ai-sage/GigaEdge-Models`) with resume and SHA-256 verification, running on `onnxruntime` without the Type application
+- Recognition engine selector in settings and a first-run dialog (installed Type engine or open GigaAM-v4)
+- Optional LLM post-processing through an OpenAI-compatible server (for example Ollama or llama.cpp with GigaChat 3 Lightning)
+- Open model row in the models dialog, auto-download and idle unload for the open provider
 - English interface localization and language selector
 - Issue templates, pull request template, contributing guide, security policy, and code of conduct
 
