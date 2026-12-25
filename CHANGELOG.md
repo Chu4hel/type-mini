@@ -16,6 +16,12 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - English interface localization and language selector
 - Issue templates, pull request template, contributing guide, security policy, and code of conduct
 
+### Fixed
+
+- Recording hotkeys no longer block the interface while the engine starts or a previous recording is transcribed: recording starts and stops immediately, the next recording captures audio right away, and a finished transcript is applied as soon as it is ready
+- Synthetic Ctrl+V is postponed until hotkey modifiers are released (hold mode), so the paste is not turned into Ctrl+Alt+V
+- `WasapiLoopbackRecorder.stop()` before `start()` no longer raises `AttributeError`
+
 ## [0.1.0] - 2026-12-25
 
 ### Added
