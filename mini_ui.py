@@ -45,6 +45,7 @@ from win_utils import (
 )
 import history_store as history
 import model_manager
+import open_asr
 import wasapi_audio
 import calendar_store
 import semantic_search
@@ -55,7 +56,7 @@ from ui_tooltip import ToolTip, TOOLTIPS
 ENGINE = os.path.join(BASE_DIR, "engine.cjs")
 NODE = os.environ.get("NODE_EXE", "node")
 CREATE_NO_WINDOW = 0x08000000
-SHELL_VERSION = "0.3.0"
+SHELL_VERSION = "0.4.0"
 try:
     IDLE_UNLOAD_SEC = max(1, int(os.environ.get("TYPE_IDLE_UNLOAD_SEC", "120")))
 except ValueError:
@@ -251,6 +252,14 @@ class MiniTypeUI:
             self.audio_source = "mic"
         self.output_device_id = str(self.settings.get("output_device_id") or "")
         self.auto_download_models = bool(self.settings.get("auto_download_models", True))
+        self.asr_provider = str(self.settings.get("asr_provider") or "")
+        if self.asr_provider not in ("type", "open"):
+            self.asr_provider = ""
+        self.open_model_dir = str(self.settings.get("open_model_dir") or open_asr.default_model_dir())
+        self.open_llm_url = str(self.settings.get("open_llm_url") or "http://127.0.0.1:11434/v1")
+        self.open_llm_model = str(self.settings.get("open_llm_model") or "")
+        self._open_unload_after_id = None
+        self.first_run_dialog = None
         self.llm_model = str(self.settings.get("llm_model") or "giga600m")
         if self.llm_model not in ("giga600m", "giga3b"):
             self.llm_model = "giga600m"
@@ -378,6 +387,22 @@ class MiniTypeUI:
         self.ui_language_combo.pack(side="left")
         self.ui_language_combo.bind("<<ComboboxSelected>>", self.on_ui_language_changed)
 
+        tk.Label(settings_frame, text="Движок распознавания:").grid(row=9, column=0, sticky="w", pady=2)
+        asr_frame = tk.Frame(settings_frame)
+        asr_frame.grid(row=9, column=1, columnspan=2, sticky="w", padx=4, pady=2)
+        self.asr_provider_labels = {
+            "type": "Установленный Type (GigaAM v4)",
+            "open": "Открытая GigaAM-v4 (MIT)",
+        }
+        self.asr_provider_label_to_code = {label: code for code, label in self.asr_provider_labels.items()}
+        self.asr_provider_var = tk.StringVar(value=self.asr_provider_labels[self.current_asr_provider()])
+        self.asr_provider_combo = ttk.Combobox(
+            asr_frame, textvariable=self.asr_provider_var,
+            values=list(self.asr_provider_labels.values()), state="readonly", width=34,
+        )
+        self.asr_provider_combo.pack(side="left")
+        self.asr_provider_combo.bind("<<ComboboxSelected>>", self.on_asr_provider_changed)
+
         tk.Label(settings_frame, text="Горячая клавиша:").grid(row=2, column=0, sticky="w", pady=2)
         self.hotkey_var = tk.StringVar(value=self.hotkey_spec)
         tk.Entry(settings_frame, textvariable=self.hotkey_var, width=20).grid(row=2, column=1, sticky="w", padx=4, pady=2)
@@ -451,6 +476,16 @@ class MiniTypeUI:
         tk.Label(cloud_frame, text="API-ключ:").grid(row=3, column=0, sticky="w")
         tk.Entry(cloud_frame, textvariable=self.cloud_key_var, show="*").grid(row=3, column=1, columnspan=2, sticky="ew", padx=4, pady=1)
 
+        llm_open_frame = tk.LabelFrame(root, text="LLM-постобработка (OpenAI-совместимый сервер)", padx=6, pady=4)
+        llm_open_frame.pack(fill="x", padx=10, pady=(4, 0))
+        llm_open_frame.columnconfigure(1, weight=1)
+        tk.Label(llm_open_frame, text="URL:").grid(row=0, column=0, sticky="w")
+        self.open_llm_url_var = tk.StringVar(value=self.open_llm_url)
+        tk.Entry(llm_open_frame, textvariable=self.open_llm_url_var).grid(row=0, column=1, sticky="ew", padx=4, pady=1)
+        tk.Label(llm_open_frame, text="Модель:").grid(row=0, column=2, sticky="w")
+        self.open_llm_model_var = tk.StringVar(value=self.open_llm_model)
+        tk.Entry(llm_open_frame, textvariable=self.open_llm_model_var).grid(row=0, column=3, sticky="ew", padx=4, pady=1)
+
         self.hint = tk.Label(root, text="", anchor="w", fg="#333")
         self.hint.pack(fill="x", padx=10, pady=(4, 0))
         self.update_label = tk.Label(root, text="Обновления: проверка не выполнялась", anchor="w", fg="#555")
@@ -480,11 +515,14 @@ class MiniTypeUI:
         self.add_tooltip(self.idle_spin, TOOLTIPS.get("Выгружать модель через, с:"))
         self.add_tooltip(self.llm_model_combo, TOOLTIPS.get("Модель LLM:"))
         self.add_tooltip(self.ui_language_combo, TOOLTIPS.get("Язык интерфейса:"))
+        self.add_tooltip(self.asr_provider_combo, TOOLTIPS.get("Движок распознавания:"))
 
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.update_memory()
         self.root.after(80, self._poll_events)
         self.root.after(1200, self.check_updates_async)
+        if not self.asr_provider:
+            self.root.after(400, self.show_first_run_dialog)
 
     def hook_text(self, widget):
         if widget is None or getattr(widget, "_text_hooked", False):
@@ -551,11 +589,18 @@ class MiniTypeUI:
             self.llm_model_label_to_id = {label: model_id for model_id, label in self.llm_model_labels.items()}
             self.llm_model_label_to_id.update({i18n.tr(label): model_id for model_id, label in self.llm_model_labels.items()})
             self.llm_model_var.set(i18n.tr(self.llm_model_labels[self.llm_model]))
+        if hasattr(self, "asr_provider_combo"):
+            self.asr_provider_combo["values"] = [i18n.tr(value) for value in self.asr_provider_labels.values()]
+            self.asr_provider_label_to_code = {label: code for code, label in self.asr_provider_labels.items()}
+            self.asr_provider_label_to_code.update(
+                {i18n.tr(label): code for code, label in self.asr_provider_labels.items()}
+            )
+            self.asr_provider_var.set(i18n.tr(self.asr_provider_labels[self.current_asr_provider()]))
         if hasattr(self, "mic_combo"):
             self.refresh_mics()
         if hasattr(self, "output_combo"):
             self.refresh_output_devices()
-        for window in (self.history_window, self.model_dialog, self.calendar_window, self.vocab_window):
+        for window in (self.history_window, self.model_dialog, self.calendar_window, self.vocab_window, self.first_run_dialog):
             if window is not None:
                 try:
                     if window.winfo_exists():
@@ -611,11 +656,113 @@ class MiniTypeUI:
         except (TypeError, ValueError):
             return default
 
+    def _type_engine_available(self):
+        return os.path.exists(model_manager.default_addon_path())
+
+    def current_asr_provider(self):
+        if self.asr_provider in ("type", "open"):
+            return self.asr_provider
+        return "type" if self._type_engine_available() else "open"
+
+    def on_asr_provider_changed(self, _event=None):
+        self.asr_provider = self.asr_provider_label_to_code.get(self.asr_provider_var.get(), "type")
+        if self.asr_provider == "open":
+            if self.proc:
+                self.stop_engine()
+        else:
+            self._cancel_open_unload()
+            open_asr.unload()
+            self.btn_unload.config(state="disabled")
+        self.save_settings()
+        if self.asr_provider == "open":
+            self.status.config(text="Движок распознавания: открытая GigaAM-v4 (MIT)")
+        else:
+            self.status.config(text="Движок распознавания: установленный Type (GigaAM v4)")
+
+    def show_first_run_dialog(self):
+        if self.asr_provider in ("type", "open"):
+            return
+        type_available = self._type_engine_available()
+        window = tk.Toplevel(self.root)
+        window.title("Первый запуск — движок распознавания")
+        area = get_secondary_work_area()
+        if area is None:
+            area = (self.root.winfo_rootx(), self.root.winfo_rooty(), self.root.winfo_width(), self.root.winfo_height())
+        ax, ay, aw, ah = area
+        width, height = 620, 280
+        window.geometry(f"{width}x{height}+{ax + max(0, (aw - width) // 2)}+{ay + max(0, (ah - height) // 2)}")
+        window.transient(self.root)
+        tk.Label(
+            window,
+            text="Выберите движок распознавания речи. Это можно изменить позже в настройках.",
+            anchor="w", justify="left", wraplength=580,
+        ).pack(fill="x", padx=12, pady=(12, 6))
+        tk.Label(
+            window,
+            text="«Установленный Type» использует движок и модель GigaAM v4 из приложения Type (если оно установлено). "
+                 "«Открытая GigaAM-v4» — модель под лицензией MIT, скачивается с Hugging Face (~237 МБ) и работает без Type.",
+            anchor="w", justify="left", wraplength=580, fg="#444",
+        ).pack(fill="x", padx=12, pady=(0, 10))
+        buttons = tk.Frame(window)
+        buttons.pack(fill="x", padx=12, pady=(4, 12))
+        open_button = tk.Button(
+            buttons, text="Открытая GigaAM-v4 (MIT)", width=28,
+            command=lambda: self.finish_first_run("open", window),
+        )
+        open_button.pack(side="left")
+        type_button = tk.Button(
+            buttons, text="Установленный Type (GigaAM v4)", width=30,
+            command=lambda: self.finish_first_run("type", window),
+            state="normal" if type_available else "disabled",
+        )
+        type_button.pack(side="left", padx=(8, 0))
+        if not type_available:
+            tk.Label(
+                window, text="Установленный Type не найден — доступна открытая модель.",
+                anchor="w", fg="#a33",
+            ).pack(fill="x", padx=12, pady=(0, 12))
+        window.protocol("WM_DELETE_WINDOW", lambda: self.finish_first_run(self.current_asr_provider(), window))
+        self.translate_widget_tree(window)
+        self.apply_tooltips(window)
+        self.first_run_dialog = window
+
+    def finish_first_run(self, provider, window):
+        self.asr_provider = provider if provider in ("type", "open") else self.current_asr_provider()
+        self.asr_provider_var.set(i18n.tr(self.asr_provider_labels[self.asr_provider]))
+        self.save_settings()
+        try:
+            window.destroy()
+        except Exception:
+            pass
+        self.first_run_dialog = None
+        if (
+            self.asr_provider == "open"
+            and not open_asr.is_downloaded(self.open_model_dir)
+            and self.auto_download_var.get()
+        ):
+            self.status.config(text="Скачиваю модель " + open_asr.MODEL_SPEC["label"] + "…")
+            self.start_model_download(open_asr.MODEL_ID)
+
+    def _model_spec(self, model_id):
+        if model_id == open_asr.MODEL_ID:
+            return open_asr.MODEL_SPEC
+        return model_manager.MODELS.get(model_id)
+
+    def _all_model_ids(self):
+        return list(model_manager.MODELS.keys()) + [open_asr.MODEL_ID]
+
+    def _model_status(self, model_id):
+        if model_id == open_asr.MODEL_ID:
+            return open_asr.status(self.open_model_dir)
+        return model_manager.model_status(self.model_root, model_id)
+
     def save_settings(self):
         self.cloud_enabled = bool(self.cloud_var.get())
         self.cloud_base_url = self.cloud_url_var.get().strip() or "https://api.openai.com/v1"
         self.cloud_model = self.cloud_model_var.get().strip() or "whisper-1"
         self.cloud_api_key = self.cloud_key_var.get().strip()
+        self.open_llm_url = self.open_llm_url_var.get().strip() or "http://127.0.0.1:11434/v1"
+        self.open_llm_model = self.open_llm_model_var.get().strip()
         self.language = self.language_var.get().strip() or "ru"
         save_settings_file({
             "model_root": self.model_root,
@@ -642,6 +789,10 @@ class MiniTypeUI:
             "auto_download_models": bool(self.auto_download_var.get()),
             "calendar_ics": self.calendar_ics,
             "ui_language": self.ui_language,
+            "asr_provider": self.asr_provider or self.current_asr_provider(),
+            "open_model_dir": self.open_model_dir,
+            "open_llm_url": self.open_llm_url,
+            "open_llm_model": self.open_llm_model,
         })
 
     def pick_model_folder(self):
@@ -694,30 +845,31 @@ class MiniTypeUI:
             return
         window = tk.Toplevel(self.root)
         self.model_dialog = window
-        window.title("Модели GigaType")
+        window.title("Модели GigaType и GigaAM")
         area = get_secondary_work_area()
         if area is None:
             area = (self.root.winfo_rootx(), self.root.winfo_rooty(), self.root.winfo_width(), self.root.winfo_height())
         ax, ay, aw, ah = area
-        width, height = 620, 330
+        width, height = 660, 370
         window.geometry(f"{width}x{height}+{ax + max(0, (aw - width) // 2)}+{ay + max(0, (ah - height) // 2)}")
         window.protocol("WM_DELETE_WINDOW", self.close_models_dialog)
         tk.Label(window, text="Папка моделей: " + self.model_root, anchor="w").pack(fill="x", padx=10, pady=(8, 4))
         tk.Label(
             window,
-            text="ASR-модель GigaAM встроена в Type. LLM GigaEdit скачивается в папку моделей.",
-            anchor="w",
+            text="ASR-модель GigaAM встроена в Type; для открытого режима GigaAM-v4 (MIT) скачивается с Hugging Face. LLM GigaEdit — в папку моделей.",
+            anchor="w", justify="left", wraplength=620,
         ).pack(fill="x", padx=10, pady=(0, 8))
         self.model_status_vars = {}
         self._model_buttons = {}
-        for model_id, spec in model_manager.MODELS.items():
+        for model_id in self._all_model_ids():
+            spec = self._model_spec(model_id)
             row = tk.Frame(window)
             row.pack(fill="x", padx=10, pady=4)
             size_mb = spec["bytes"] // (1024 * 1024)
-            tk.Label(row, text=f"{spec['label']} ({spec['hint']}) — {model_id}, {size_mb} МБ", width=36, anchor="w").pack(side="left")
+            tk.Label(row, text=f"{spec['label']} ({spec['hint']}) — {model_id}, {size_mb} МБ", width=42, anchor="w").pack(side="left")
             status_var = tk.StringVar(value="")
             self.model_status_vars[model_id] = status_var
-            tk.Label(row, textvariable=status_var, width=26, anchor="w").pack(side="left")
+            tk.Label(row, textvariable=status_var, width=24, anchor="w").pack(side="left")
             button = tk.Button(row, text="Скачать", command=lambda mid=model_id: self.start_model_download(mid))
             button.pack(side="right")
             self._model_buttons[model_id] = button
@@ -740,7 +892,7 @@ class MiniTypeUI:
     def refresh_models_dialog(self):
         if self.model_dialog is None or not self.model_dialog.winfo_exists():
             return
-        for model_id in model_manager.MODELS:
+        for model_id in self._all_model_ids():
             var = self.model_status_vars.get(model_id)
             button = self._model_buttons.get(model_id)
             if var is None or button is None:
@@ -749,9 +901,12 @@ class MiniTypeUI:
                 var.set(i18n.tr("загрузка…"))
                 button.config(state="disabled")
                 continue
-            status = model_manager.model_status(self.model_root, model_id)
+            status = self._model_status(model_id)
+            selected = model_id == self.llm_model or (
+                model_id == open_asr.MODEL_ID and self.current_asr_provider() == "open"
+            )
             if status and status.get("downloaded"):
-                var.set(i18n.tr("скачана · выбрана") if model_id == self.llm_model else i18n.tr("скачана"))
+                var.set(i18n.tr("скачана · выбрана") if selected else i18n.tr("скачана"))
                 button.config(state="disabled")
             else:
                 existing = status.get("existing_bytes", 0) if status else 0
@@ -765,7 +920,7 @@ class MiniTypeUI:
     def start_model_download(self, model_id):
         if model_id in self._model_downloading:
             return
-        if model_id not in model_manager.MODELS:
+        if self._model_spec(model_id) is None:
             return
         self._model_downloading.add(model_id)
         self.refresh_models_dialog()
@@ -774,7 +929,10 @@ class MiniTypeUI:
             try:
                 def progress(done, total):
                     self.events.put(("model_progress", model_id, done, total))
-                model_manager.download_model(model_id, self.model_root, progress)
+                if model_id == open_asr.MODEL_ID:
+                    open_asr.download_gigaam(self.open_model_dir, progress)
+                else:
+                    model_manager.download_model(model_id, self.model_root, progress)
                 self.events.put(("model_done", model_id, True, ""))
             except Exception as error:
                 self.events.put(("model_done", model_id, False, str(error)))
@@ -795,7 +953,8 @@ class MiniTypeUI:
             self._model_downloading.discard(model_id)
             if self.model_dialog is not None and self.model_dialog.winfo_exists():
                 self.refresh_models_dialog()
-            name = model_manager.MODELS.get(model_id, {}).get("label", model_id)
+            spec = self._model_spec(model_id) or {}
+            name = spec.get("label", model_id)
             if ok:
                 self.status.config(text=f"Модель {name} скачана")
             else:
@@ -1077,6 +1236,8 @@ class MiniTypeUI:
         )
 
     def stop_engine(self):
+        self._cancel_open_unload()
+        open_asr.unload()
         if not self.proc:
             self.status.config(text="Движок выгружен")
             self.btn_unload.config(state="disabled")
@@ -1186,6 +1347,9 @@ class MiniTypeUI:
                 self._apply_transcription(text, "", paste, source, audio_path, duration_sec)
                 self.status.config(text="Готово (облачный API)")
                 return
+            if self.current_asr_provider() == "open":
+                self.transcribe_open(path, paste, source, audio_path, duration_sec)
+                return
             self.start_engine()
             self.status.config(text="Распознаю…")
             self.root.update_idletasks()
@@ -1208,10 +1372,155 @@ class MiniTypeUI:
         finally:
             self.update_memory()
 
+    def _schedule_open_unload(self):
+        self._cancel_open_unload()
+        delay_ms = max(5, int(self.idle_unload_sec)) * 1000
+        self._open_unload_after_id = self.root.after(delay_ms, self._idle_unload_open)
+
+    def _cancel_open_unload(self):
+        if self._open_unload_after_id is not None:
+            try:
+                self.root.after_cancel(self._open_unload_after_id)
+            except Exception:
+                pass
+            self._open_unload_after_id = None
+
+    def _idle_unload_open(self):
+        self._open_unload_after_id = None
+        if self.current_asr_provider() != "open":
+            return
+        if self.recording or self.meeting_recording:
+            self._schedule_open_unload()
+            return
+        open_asr.unload()
+        self.btn_unload.config(state="disabled")
+        self.status.config(text="Движок выгружен автоматически (простой)")
+
+    def download_open_model_blocking(self):
+        spec = open_asr.MODEL_SPEC
+        last_percent = [-1]
+
+        def progress(done, size):
+            percent = int(done * 100 / size) if size else 100
+            if percent != last_percent[0] and (percent >= 100 or percent // 5 != last_percent[0] // 5 or last_percent[0] < 0):
+                last_percent[0] = percent
+                try:
+                    self.status.config(text=f"Скачиваю модель {spec['label']}… {percent}%")
+                    self.root.update_idletasks()
+                except Exception:
+                    pass
+
+        try:
+            open_asr.download_gigaam(self.open_model_dir, progress)
+        except Exception as error:
+            self.status.config(text="Ошибка загрузки модели")
+            raise RuntimeError("не удалось скачать модель " + open_asr.MODEL_ID + ": " + str(error))
+        self.status.config(text=f"Модель {spec['label']} скачана")
+        if self.model_dialog is not None and self.model_dialog.winfo_exists():
+            self.refresh_models_dialog()
+
+    def improve_text_openai(self, text):
+        base_url = self.open_llm_url_var.get().strip() or "http://127.0.0.1:11434/v1"
+        model = self.open_llm_model_var.get().strip()
+        if not model:
+            raise RuntimeError("не указана модель LLM для OpenAI-совместимого сервера")
+        if self.ui_language == "en":
+            system_prompt = (
+                "You are an editor of dictated speech. Fix punctuation, capitalization, and obvious recognition "
+                "errors. Do not add new information or paraphrase; return only the corrected text."
+            )
+        else:
+            system_prompt = (
+                "Ты — редактор надиктованной речи. Исправь пунктуацию, регистр и явные ошибки распознавания. "
+                "Не добавляй новую информацию, не пересказывай, верни только исправленный текст."
+            )
+        url = base_url.rstrip("/") + "/chat/completions"
+        payload = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": text},
+            ],
+            "temperature": 0.2,
+            "stream": False,
+        }
+        request = urllib.request.Request(
+            url,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=300) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode("utf-8", errors="replace")[:300]
+            raise RuntimeError(f"LLM-сервер вернул HTTP {error.code}: {detail}")
+        except urllib.error.URLError as error:
+            raise RuntimeError("не удалось связаться с LLM-сервером: " + str(error.reason))
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError):
+            raise RuntimeError("в ответе LLM-сервера нет choices[0].message.content")
+        return str(content).strip()
+
+    def transcribe_open(self, path, paste, source, audio_path, duration_sec):
+        self._cancel_open_unload()
+        if not open_asr.is_downloaded(self.open_model_dir):
+            if self.auto_download_var.get():
+                self.download_open_model_blocking()
+            else:
+                raise RuntimeError(
+                    "Модель GigaAM-v4 не скачана. Нажмите «Модели…» или включите автоскачивание."
+                )
+        self.status.config(text="Распознаю (GigaAM-v4)…")
+        self.root.update_idletasks()
+        text = open_asr.transcribe_wav(self.open_model_dir, path)
+        asr_text = text
+        if self.llm_var.get() and self.open_llm_model_var.get().strip():
+            self.status.config(text="Улучшаю текст локальной LLM…")
+            self.root.update_idletasks()
+            text = self.improve_text_openai(text)
+        self._apply_transcription(text, asr_text, paste, source, audio_path, duration_sec)
+        self.status.config(text="Готово (GigaAM-v4)")
+        self.btn_unload.config(state="normal")
+        self._schedule_open_unload()
+
+    def _save_improved_text(self, improved, source_text):
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", improved)
+        if improved.strip():
+            entry = history.add_entry(improved, source_text, "llm", "", 0)
+            if self.note_files_var.get():
+                try:
+                    history.save_note_file(entry, self.notes_dir)
+                except OSError:
+                    pass
+            self.refresh_history_if_open()
+
     def process_current_text(self):
         source_text = self.text.get("1.0", "end").strip()
         if not source_text:
             messagebox.showinfo("Улучшение текста", "Сначала распознайте или введите текст.")
+            return
+        if self.current_asr_provider() == "open":
+            try:
+                if not self.llm_var.get() or not self.open_llm_model_var.get().strip():
+                    messagebox.showwarning(
+                        "Локальная LLM",
+                        "LLM-улучшение выключено. Включите галочку «Улучшать локальной LLM» и укажите модель OpenAI-совместимого сервера в настройках.",
+                    )
+                    return
+                self.status.config(text="Улучшаю текст локальной LLM…")
+                self.root.update_idletasks()
+                improved = self.apply_vocab(self.improve_text_openai(source_text))
+                self._save_improved_text(improved, source_text)
+                self.status.config(text="Готово (GigaAM-v4)")
+            except Exception as error:
+                self.status.config(text="Ошибка LLM")
+                messagebox.showerror("Ошибка LLM", str(error))
+            finally:
+                self.update_memory()
             return
         try:
             self.start_engine()
@@ -1230,16 +1539,7 @@ class MiniTypeUI:
             answer = self._read_result(request_id)
             if answer.get("ok"):
                 improved = self.apply_vocab(answer.get("text", ""))
-                self.text.delete("1.0", "end")
-                self.text.insert("1.0", improved)
-                if improved.strip():
-                    entry = history.add_entry(improved, source_text, "llm", "", 0)
-                    if self.note_files_var.get():
-                        try:
-                            history.save_note_file(entry, self.notes_dir)
-                        except OSError:
-                            pass
-                    self.refresh_history_if_open()
+                self._save_improved_text(improved, source_text)
                 self.set_ready_status()
             else:
                 self.status.config(text="Ошибка LLM")
@@ -1313,6 +1613,7 @@ class MiniTypeUI:
         if self.recording:
             return
         if not self.meeting_recording:
+            self._cancel_open_unload()
             try:
                 self.start_audio_capture()
             except Exception as error:
@@ -1322,17 +1623,18 @@ class MiniTypeUI:
             self.play_cue()
             self.status.config(text="● Идёт запись встречи… нажмите «Встреча» ещё раз для остановки")
             self.root.update_idletasks()
-            try:
-                self.start_engine()
-            except Exception as error:
-                self.meeting_recording = False
-                self.stop_audio_capture()
-                messagebox.showerror("Движок", str(error))
-                return
-            if self.meeting_recording:
-                self.status.config(
-                    text=f"● Запись встречи… движок готов (PID {self.proc.pid}) · нажмите «Встреча» для остановки"
-                )
+            if self.current_asr_provider() == "type":
+                try:
+                    self.start_engine()
+                except Exception as error:
+                    self.meeting_recording = False
+                    self.stop_audio_capture()
+                    messagebox.showerror("Движок", str(error))
+                    return
+                if self.meeting_recording:
+                    self.status.config(
+                        text=f"● Запись встречи… движок готов (PID {self.proc.pid}) · нажмите «Встреча» для остановки"
+                    )
         else:
             self.meeting_recording = False
             pcm = self.stop_audio_capture()
@@ -1384,6 +1686,7 @@ class MiniTypeUI:
         if self.meeting_recording:
             return
         if not self.recording:
+            self._cancel_open_unload()
             try:
                 self.start_audio_capture()
             except Exception as error:
@@ -1393,17 +1696,18 @@ class MiniTypeUI:
             self.play_cue()
             self.status.config(text="● Идёт запись… нажмите горячую клавишу для остановки")
             self.root.update_idletasks()
-            try:
-                self.start_engine()
-            except Exception as error:
-                self.recording = False
-                self.stop_audio_capture()
-                messagebox.showerror("Движок", str(error))
-                return
-            if self.recording:
-                self.status.config(
-                    text=f"● Запись… движок готов (PID {self.proc.pid}) · нажмите горячую клавишу для остановки"
-                )
+            if self.current_asr_provider() == "type":
+                try:
+                    self.start_engine()
+                except Exception as error:
+                    self.recording = False
+                    self.stop_audio_capture()
+                    messagebox.showerror("Движок", str(error))
+                    return
+                if self.recording:
+                    self.status.config(
+                        text=f"● Запись… движок готов (PID {self.proc.pid}) · нажмите горячую клавишу для остановки"
+                    )
         else:
             self.recording = False
             pcm = self.stop_audio_capture()
@@ -1451,6 +1755,7 @@ class MiniTypeUI:
         if self.tray:
             self.tray.stop()
         self.stop_engine()
+        open_asr.unload()
         self.root.destroy()
 
     def open_history(self):
