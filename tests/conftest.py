@@ -59,6 +59,35 @@ def isolated_state():
     open_asr.unload()
 
 
+@pytest.fixture(autouse=True)
+def isolated_tk_clipboard(monkeypatch):
+    """Подменяет системный буфер обмена Tk на хранилище в памяти.
+
+    Тесты копирования/вставки не должны перезаписывать буфер обмена Windows
+    и попадать в его историю.
+    """
+    try:
+        import tkinter as tk
+    except Exception:  # pragma: no cover - зависит от окружения
+        yield {"text": ""}
+        return
+    store = {"text": ""}
+
+    def clipboard_clear(_widget):
+        store["text"] = ""
+
+    def clipboard_append(_widget, data, **kwargs):
+        store["text"] = store["text"] + str(data)
+
+    def clipboard_get(_widget, **kwargs):
+        return store["text"]
+
+    monkeypatch.setattr(tk.Misc, "clipboard_clear", clipboard_clear)
+    monkeypatch.setattr(tk.Misc, "clipboard_append", clipboard_append)
+    monkeypatch.setattr(tk.Misc, "clipboard_get", clipboard_get)
+    yield store
+
+
 @pytest.fixture
 def make_http_server():
     """Фабрика локальных HTTP-серверов с поддержкой Range, обрезки и ошибок."""

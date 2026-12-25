@@ -5,6 +5,7 @@ import os
 import subprocess
 import threading
 import time
+import tkinter as tk
 from types import SimpleNamespace
 
 import pytest
@@ -1299,6 +1300,21 @@ def test_toggle_meeting_flow(app_factory, monkeypatch, tmp_path, root_update):
 
 
 # --- копирование, вставка, экспорт, очистка аудио ---
+
+
+def test_tests_use_in_memory_clipboard(isolated_tk_clipboard, tk_session):
+    widget = tk.Toplevel(tk_session)
+    try:
+        widget.withdraw()
+        widget.clipboard_clear()
+        widget.clipboard_append("тест")
+        assert widget.clipboard_get() == "тест"
+        assert isolated_tk_clipboard["text"] == "тест"
+        widget.clipboard_clear()
+        widget.clipboard_append("ещё")
+        assert widget.clipboard_get() == "ещё"
+    finally:
+        widget.destroy()
 
 
 def test_copy_paste_export_and_clear_audio(app_factory, monkeypatch, tmp_path):
