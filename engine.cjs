@@ -22,8 +22,6 @@ const MODEL_ROOT =
   process.env.GIGATYPE_MODEL_ROOT ||
   path.join(process.env.APPDATA || '', 'Type', 'model-cache', 'gigatype');
 
-const addon = require(ADDON_PATH);
-
 // Через сколько секунд простоя выгрузить модель и завершить sidecar.
 // По умолчанию 120 с; для проверки можно задать TYPE_IDLE_UNLOAD_SEC=3.
 let IDLE_UNLOAD_SEC = Math.max(1, Number(process.env.TYPE_IDLE_UNLOAD_SEC || 120) || 120);
@@ -216,7 +214,8 @@ async function handle(command, id) {
   return { type: 'error', id, error: 'неизвестная команда' };
 }
 
-(async () => {
+async function main() {
+  const addon = require(ADDON_PATH);
   process.stderr.write('engine: загружаю модель...\n');
   runtime = await addon.open({
     modelRoot: MODEL_ROOT,
@@ -283,7 +282,13 @@ async function handle(command, id) {
     } catch {}
     process.exit(0);
   });
-})().catch((error) => {
-  process.stderr.write('engine: ' + (error && error.stack ? error.stack : error) + '\n');
-  process.exit(1);
-});
+}
+
+if (require.main === module) {
+  main().catch((error) => {
+    process.stderr.write('engine: ' + (error && error.stack ? error.stack : error) + '\n');
+    process.exit(1);
+  });
+}
+
+module.exports = { resolveAddonPath, llmFeatureItems, readWavSamples };
