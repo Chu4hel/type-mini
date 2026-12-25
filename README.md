@@ -143,6 +143,26 @@ The default dictation hotkey is `Ctrl+Alt+Space`. A single press starts recordin
 - Keep user data, downloaded models, and original binaries out of commits.
 - UI strings for both Russian and English live in `i18n.py`; tooltips live in `ui_tooltip.py`.
 
+## Testing
+
+Automated tests cover the helper modules, the open GigaAM-v4 provider (with a
+mocked ONNX session and a local HTTP server), the Tkinter shell (with an
+isolated `APPDATA` and mocked tray/hotkeys/dialogs), and the Node sidecar
+helpers:
+
+```powershell
+pip install -r requirements-dev.txt
+pytest --cov=. --cov-report=term-missing --cov-fail-under=80 --timeout=120
+node --test tests/engine.test.cjs
+```
+
+- Tests use an isolated temporary `APPDATA`; real settings, history, audio and
+  downloaded models are not touched.
+- No network access is required: downloads are verified against local HTTP
+  test servers.
+- CI runs the same checks on `windows-latest` and enforces a minimum of **80%**
+  Python line coverage (`.coveragerc`).
+
 ## Contributing
 
 Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md), follow the [Code of Conduct](CODE_OF_CONDUCT.md), and use the issue and pull request templates.

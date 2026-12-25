@@ -61,10 +61,12 @@ python D:\Projects\type-mini\mini_ui.py
 | `win_utils.py` | Win32 helpers: microphone, hotkey hook, tray, autostart |
 | `wasapi_audio.py` | System audio (WASAPI loopback) capture and mixing |
 | `model_manager.py` | Model layout, auto-download, checksum verification |
+| `open_asr.py` | Open GigaAM v4 ONNX provider: Hugging Face download, features, decoding |
 | `history_store.py` | History, notes, audio file helpers |
 | `semantic_search.py` | Local semantic search on MiniLM embeddings |
 | `calendar_store.py` | Local `.ics` calendar parser |
 | `vocab_store.py` | Custom words and replacements |
+| `tests/` | Automated tests (`pytest` + `.coveragerc`, Node `engine.test.cjs`) |
 
 ## Checks before submitting a pull request
 
@@ -72,10 +74,13 @@ Run these locally:
 
 ```powershell
 python -m compileall -q .
+pytest --cov=. --cov-report=term-missing --cov-fail-under=80 --timeout=120
 node --check engine.cjs
+node --test tests/engine.test.cjs
 ```
 
-If Node.js is not installed, skip `node --check` and mention it in the PR.
+Install test dependencies first with `pip install -r requirements-dev.txt`.
+If Node.js is not installed, skip the Node checks and mention it in the PR.
 
 Also verify:
 
