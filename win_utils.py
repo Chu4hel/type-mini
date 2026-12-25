@@ -317,6 +317,21 @@ def send_ctrl_v():
     user32.keybd_event(0x11, 0, 2, 0)
 
 
+def modifiers_currently_down():
+    """True, если физически зажаты Ctrl, Alt, Shift или Win.
+
+    Нужно перед синтетическим Ctrl+V: если пользователь ещё удерживает
+    горячую клавишу (режим «Удерживать»), Ctrl+V придёт как Ctrl+Alt+V.
+    """
+    try:
+        for vk in (0x11, 0x12, 0x10, 0x5B, 0x5C):
+            if user32.GetAsyncKeyState(vk) & 0x8000:
+                return True
+    except Exception:
+        return False
+    return False
+
+
 # --- Глобальная горячая клавиша с отслеживанием нажатия/отпускания (режим «удерживать») ---
 WH_KEYBOARD_LL = 13
 WM_KEYDOWN = 0x0100

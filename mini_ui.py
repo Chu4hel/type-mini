@@ -2,6 +2,7 @@
 # локальное распознавание и LLM-улучшение текста, микрофон по горячей клавише,
 # вставка в активное окно, история/заметки/аудио, настройки, трей и проверка обновлений
 # без автоматической установки.
+import copy
 import ctypes
 import ctypes.wintypes as wt
 import json
@@ -35,6 +36,7 @@ from win_utils import (
     get_secondary_work_area,
     is_autostart_enabled,
     list_input_devices,
+    modifiers_currently_down,
     set_autostart,
     send_ctrl_v,
     MOD_ALT,
@@ -260,6 +262,12 @@ class MiniTypeUI:
         self.open_llm_model = str(self.settings.get("open_llm_model") or "")
         self._open_unload_after_id = None
         self.first_run_dialog = None
+        self._jobs = queue.Queue()
+        self._worker_busy = False
+        self._engine_lock = threading.Lock()
+        self._pending_transcripts = 0
+        self._paste_pending = []
+        self._paste_retry_id = None
         self.llm_model = str(self.settings.get("llm_model") or "giga600m")
         if self.llm_model not in ("giga600m", "giga3b"):
             self.llm_model = "giga600m"
@@ -519,6 +527,8 @@ class MiniTypeUI:
 
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.update_memory()
+        self._worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
+        self._worker_thread.start()
         self.root.after(80, self._poll_events)
         self.root.after(1200, self.check_updates_async)
         if not self.asr_provider:
@@ -813,30 +823,6 @@ class MiniTypeUI:
         if self.model_dialog is not None and self.model_dialog.winfo_exists():
             self.refresh_models_dialog()
         self.status.config(text="Папка модели изменена — движок загрузит её при следующем запуске")
-
-    def download_model_blocking(self, model_id):
-        spec = model_manager.MODELS[model_id]
-        total = spec["bytes"]
-        last_percent = [-1]
-
-        def progress(done, size):
-            percent = int(done * 100 / size) if size else 100
-            if percent != last_percent[0] and (percent >= 100 or percent // 5 != last_percent[0] // 5 or last_percent[0] < 0):
-                last_percent[0] = percent
-                try:
-                    self.status.config(text=f"Скачиваю модель {spec['label']}… {percent}%")
-                    self.root.update_idletasks()
-                except Exception:
-                    pass
-
-        try:
-            model_manager.download_model(model_id, self.model_root, progress)
-        except Exception as error:
-            self.status.config(text="Ошибка загрузки модели")
-            raise RuntimeError("не удалось скачать модель " + model_id + ": " + str(error))
-        self.status.config(text=f"Модель {spec['label']} скачана")
-        if self.model_dialog is not None and self.model_dialog.winfo_exists():
-            self.refresh_models_dialog()
 
     def open_models_dialog(self):
         if self.model_dialog is not None and self.model_dialog.winfo_exists():
@@ -1162,30 +1148,65 @@ class MiniTypeUI:
             self.stop_engine()
             self.status.config(text="Модель LLM изменена — применится при следующем запуске")
 
-    def start_engine(self):
-        if self.proc and self.proc.poll() is None:
-            return True
-        self.status.config(text="Движок загружается…")
-        self.root.update_idletasks()
+    # --- Фоновый воркер: запуск движка, распознавание, LLM (без обращения к Tk) ---
+
+    def _submit_job(self, job):
+        self._jobs.put(job)
+
+    def _shutdown_worker(self):
         try:
-            model_manager.ensure_layout(self.model_root)
+            self._jobs.put(("shutdown",))
+        except Exception:
+            pass
+
+    def _type_engine_config(self):
+        return {
+            "model_root": self.model_root,
+            "llm_enabled": bool(self.llm_var.get()),
+            "llm_model": self.llm_model,
+            "auto_download": bool(self.auto_download_var.get()),
+            "idle_unload_sec": self.idle_unload_sec,
+        }
+
+    def _warmup_if_needed(self):
+        if self.cloud_var.get():
+            return
+        if self.current_asr_provider() == "type":
+            self._submit_job(("warmup", self._type_engine_config()))
+
+    def _engine_info(self):
+        return {
+            "pid": self.proc.pid if self.proc else None,
+            "llm": bool(self.llm_active),
+            "llm_model": self.llm_active_model,
+            "llm_error": self.llm_error,
+        }
+
+    def _engine_start_blocking(self, config, progress=None):
+        """Запускает движок Type; вызывается только из фонового потока."""
+        if self.proc and self.proc.poll() is None:
+            return self._engine_info()
+        model_root = config["model_root"]
+        llm_enabled = bool(config.get("llm_enabled"))
+        llm_model = config.get("llm_model") or "giga600m"
+        try:
+            model_manager.ensure_layout(model_root)
         except Exception as error:
-            self.status.config(text="Ошибка папки моделей")
             raise RuntimeError("папка моделей: " + str(error))
-        if self.llm_var.get() and not model_manager.is_model_downloaded(self.model_root, self.llm_model):
-            if self.auto_download_var.get():
-                self.download_model_blocking(self.llm_model)
+        if llm_enabled and not model_manager.is_model_downloaded(model_root, llm_model):
+            if config.get("auto_download"):
+                model_manager.download_model(llm_model, model_root, progress)
             else:
-                spec = model_manager.MODELS.get(self.llm_model, {})
-                name = f"{spec.get('label', '')} ({self.llm_model})".strip()
+                spec = model_manager.MODELS.get(llm_model, {})
+                name = f"{spec.get('label', '')} ({llm_model})".strip()
                 raise RuntimeError(
                     f"Модель GigaEdit {name} не скачана. Нажмите «Модели…» или включите автоскачивание."
                 )
         engine_env = os.environ.copy()
-        engine_env["TYPE_IDLE_UNLOAD_SEC"] = str(self.idle_unload_sec)
-        engine_env["GIGATYPE_MODEL_ROOT"] = self.model_root
-        engine_env["TYPE_LLM_ENABLED"] = "1" if self.llm_var.get() else "0"
-        engine_env["TYPE_LLM_MODEL"] = self.llm_model
+        engine_env["TYPE_IDLE_UNLOAD_SEC"] = str(config.get("idle_unload_sec") or self.idle_unload_sec)
+        engine_env["GIGATYPE_MODEL_ROOT"] = model_root
+        engine_env["TYPE_LLM_ENABLED"] = "1" if llm_enabled else "0"
+        engine_env["TYPE_LLM_MODEL"] = llm_model
         self.proc = subprocess.Popen(
             [NODE, ENGINE],
             stdin=subprocess.PIPE,
@@ -1201,7 +1222,7 @@ class MiniTypeUI:
         while True:
             line = self.proc.stdout.readline()
             if not line:
-                self.stop_engine()
+                self._engine_stop_blocking()
                 raise RuntimeError("движок не запустился")
             try:
                 candidate = json.loads(line)
@@ -1212,35 +1233,25 @@ class MiniTypeUI:
                 answer = candidate
                 break
             if candidate.get("type") in ("error", "auto_unloaded"):
-                self.stop_engine()
+                self._engine_stop_blocking()
                 raise RuntimeError("движок ответил: " + str(candidate))
         if answer is None:
-            self.stop_engine()
+            self._engine_stop_blocking()
             raise RuntimeError("движок не прислал ready")
         self.llm_active = bool(answer.get("llm"))
         self.llm_active_model = answer.get("llm_model")
         self.llm_error = answer.get("llm_error")
-        self.set_ready_status()
-        self.btn_unload.config(state="normal")
-        return True
+        return self._engine_info()
 
-    def set_ready_status(self):
-        if self.llm_active:
-            llm_text = f"LLM вкл ({self.llm_active_model or self.llm_model})"
-        else:
-            llm_text = "LLM выкл"
-        if self.llm_var.get() and not self.llm_active and self.llm_error:
-            llm_text = "LLM ошибка"
-        self.status.config(
-            text=f"Движок готов (PID {self.proc.pid}) · автовыгрузка через {self.idle_unload_sec} с · {llm_text}"
-        )
+    def _engine_ensure_from_config(self, config):
+        if self.proc and self.proc.poll() is None:
+            return self._engine_info()
+        return self._engine_start_blocking(config)
 
-    def stop_engine(self):
-        self._cancel_open_unload()
+    def _engine_stop_blocking(self):
+        """Останавливает движок Type и выгружает открытую модель (без обращения к Tk)."""
         open_asr.unload()
         if not self.proc:
-            self.status.config(text="Движок выгружен")
-            self.btn_unload.config(state="disabled")
             return
         proc = self.proc
         self.proc = None
@@ -1259,9 +1270,163 @@ class MiniTypeUI:
                 proc.terminate()
             except Exception:
                 pass
+
+    def _engine_command_blocking(self, command):
+        """Отправляет команду движку и ждёт ответ (в фоновом потоке)."""
+        request_id = self.next_id
+        self.next_id += 1
+        self.proc.stdin.write(json.dumps(dict(command, id=request_id)) + "\n")
+        self.proc.stdin.flush()
+        return self._read_result(request_id)
+
+    def _make_download_progress(self, context):
+        last = [-1]
+
+        def progress(done, total):
+            percent = int(done * 100 / total) if total else 100
+            if percent != last[0] and (percent >= 100 or percent // 5 != last[0] // 5 or last[0] < 0):
+                last[0] = percent
+                self.events.put(("download_progress", context, percent))
+
+        return progress
+
+    def _worker_loop(self):
+        while True:
+            job = self._jobs.get()
+            if job[0] == "shutdown":
+                try:
+                    with self._engine_lock:
+                        self._engine_stop_blocking()
+                except Exception:
+                    pass
+                self.events.put(("engine_stopped",))
+                return
+            self._worker_busy = True
+            try:
+                with self._engine_lock:
+                    self._run_worker_job(job)
+            except Exception as error:
+                self.events.put(("worker_error", str(error)))
+            finally:
+                self._worker_busy = False
+
+    def _run_worker_job(self, job):
+        kind = job[0]
+        if kind == "stop":
+            self._engine_stop_blocking()
+            self.events.put(("engine_stopped",))
+        elif kind == "warmup":
+            config = job[1]
+            try:
+                self._engine_start_blocking(
+                    config, progress=self._make_download_progress(("llm", config.get("llm_model")))
+                )
+                self.events.put(("engine_ready",))
+            except Exception as error:
+                self.events.put(("engine_failed", str(error)))
+        elif kind == "transcribe":
+            self._worker_transcribe(job[1])
+        elif kind == "process_text":
+            self._worker_process_text(job[1])
+
+    def _worker_transcribe(self, job):
+        provider = job["provider"]
+        text = ""
+        asr_text = ""
+        error = None
+        try:
+            if provider == "cloud":
+                text = self.transcribe_cloud(job["path"], config=job["config"])
+            elif provider == "open":
+                text = self._open_transcribe_blocking(job)
+                asr_text = text
+                config = job["config"]
+                if config.get("llm_enabled") and config.get("llm_model"):
+                    text = self._request_openai_improvement(
+                        text, config.get("llm_url") or "", config.get("llm_model"), config.get("ui_language") or "ru"
+                    )
+            else:
+                config = job["config"]
+                self._engine_ensure_from_config(config)
+                answer = self._engine_command_blocking({"cmd": "transcribe", "wav": job["path"]})
+                if answer.get("ok"):
+                    text = answer.get("text", "")
+                    asr_text = answer.get("asrText", "")
+                else:
+                    error = str(answer.get("error", "неизвестно"))
+        except Exception as exc:
+            error = str(exc)
+        finally:
+            cleanup = job.get("cleanup_path")
+            if cleanup:
+                try:
+                    os.remove(cleanup)
+                except OSError:
+                    pass
+        self.events.put(("transcribe_done", job, text, asr_text, error))
+
+    def _open_transcribe_blocking(self, job):
+        config = job["config"]
+        model_dir = config.get("model_dir") or self.open_model_dir
+        if not open_asr.is_downloaded(model_dir):
+            if not config.get("auto_download"):
+                raise RuntimeError("Модель GigaAM-v4 не скачана. Нажмите «Модели…» или включите автоскачивание.")
+            open_asr.download_gigaam(model_dir, progress=self._make_download_progress("open"))
+        return open_asr.transcribe_wav(model_dir, job["path"])
+
+    def _worker_process_text(self, job):
+        provider = job["provider"]
+        config = job["config"]
+        source_text = job["source_text"]
+        improved = None
+        kind = None
+        message = None
+        try:
+            if provider == "open":
+                improved = self._request_openai_improvement(
+                    source_text, config.get("llm_url") or "", config.get("llm_model"), config.get("ui_language") or "ru"
+                )
+            else:
+                self._engine_ensure_from_config(config)
+                if not self.llm_active:
+                    kind = "warning"
+                    message = "LLM-улучшение выключено. Включите галочку «Улучшать локальной LLM» и перезапустите движок."
+                else:
+                    answer = self._engine_command_blocking({"cmd": "process", "text": source_text})
+                    if answer.get("ok"):
+                        improved = vocab_store.apply_corrections(answer.get("text", ""), job["vocab"])
+                    else:
+                        kind = "error"
+                        message = str(answer.get("error", "неизвестно"))
+        except Exception as exc:
+            kind = "error"
+            message = str(exc)
+        self.events.put(("llm_done", job, improved, kind, message))
+
+    def set_ready_status(self):
+        if self.llm_active:
+            llm_text = f"LLM вкл ({self.llm_active_model or self.llm_model})"
+        else:
+            llm_text = "LLM выкл"
+        if self.llm_var.get() and not self.llm_active and self.llm_error:
+            llm_text = "LLM ошибка"
+        self.status.config(
+            text=f"Движок готов (PID {self.proc.pid}) · автовыгрузка через {self.idle_unload_sec} с · {llm_text}"
+        )
+
+    def stop_engine(self):
+        """Останавливает движок. Если воркер занят, остановка выполнится после текущей задачи."""
+        self._cancel_open_unload()
+        if self._worker_busy or not self._engine_lock.acquire(blocking=False):
+            self._submit_job(("stop",))
+            return False
+        try:
+            self._engine_stop_blocking()
+        finally:
+            self._engine_lock.release()
         self.status.config(text="Движок выгружен")
         self.btn_unload.config(state="disabled")
-        self.update_memory()
+        return True
 
     def _read_result(self, request_id):
         while True:
@@ -1275,8 +1440,15 @@ class MiniTypeUI:
             if answer.get("id") == request_id and answer.get("type") in ("result", "error"):
                 return answer
 
-    def transcribe_cloud(self, path):
-        base_url = self.cloud_url_var.get().strip() or "https://api.openai.com/v1"
+    def transcribe_cloud(self, path, config=None):
+        if config is None:
+            config = {
+                "base_url": self.cloud_url_var.get().strip() or "https://api.openai.com/v1",
+                "model": self.cloud_model_var.get().strip() or "whisper-1",
+                "language": self.language_var.get().strip(),
+                "api_key": self.cloud_key_var.get().strip(),
+            }
+        base_url = config.get("base_url") or "https://api.openai.com/v1"
         url = base_url.rstrip("/") + "/audio/transcriptions"
         boundary = "----TypeMini" + os.urandom(12).hex()
         body = bytearray()
@@ -1286,8 +1458,8 @@ class MiniTypeUI:
                 f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode("utf-8")
             )
 
-        add_field("model", self.cloud_model_var.get().strip() or "whisper-1")
-        language = self.language_var.get().strip()
+        add_field("model", config.get("model") or "whisper-1")
+        language = config.get("language") or ""
         if language and language != "auto":
             add_field("language", language)
         add_field("response_format", "json")
@@ -1303,7 +1475,7 @@ class MiniTypeUI:
             "Content-Type": f"multipart/form-data; boundary={boundary}",
             "Accept": "application/json",
         }
-        api_key = self.cloud_key_var.get().strip()
+        api_key = (config.get("api_key") or "").strip()
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
         request = urllib.request.Request(url, data=bytes(body), headers=headers, method="POST")
@@ -1338,39 +1510,48 @@ class MiniTypeUI:
         if paste and text:
             self.paste_text(text)
 
-    def transcribe(self, path, paste=False, source="wav", audio_path="", duration_sec=0):
-        try:
-            if self.cloud_var.get():
-                self.status.config(text="Распознаю через облачный API…")
-                self.root.update_idletasks()
-                text = self.transcribe_cloud(path)
-                self._apply_transcription(text, "", paste, source, audio_path, duration_sec)
-                self.status.config(text="Готово (облачный API)")
-                return
-            if self.current_asr_provider() == "open":
-                self.transcribe_open(path, paste, source, audio_path, duration_sec)
-                return
-            self.start_engine()
-            self.status.config(text="Распознаю…")
+    def transcribe(self, path, paste=False, source="wav", audio_path="", duration_sec=0, cleanup_path=""):
+        """Ставит распознавание в очередь фонового воркера и сразу возвращает управление."""
+        self._cancel_open_unload()
+        if self.cloud_var.get():
+            provider = "cloud"
+            config = {
+                "base_url": self.cloud_url_var.get().strip() or "https://api.openai.com/v1",
+                "model": self.cloud_model_var.get().strip() or "whisper-1",
+                "language": self.language_var.get().strip(),
+                "api_key": self.cloud_key_var.get().strip(),
+            }
+            status_text = "Распознаю через облачный API…"
+        elif self.current_asr_provider() == "open":
+            provider = "open"
+            config = {
+                "model_dir": self.open_model_dir,
+                "auto_download": bool(self.auto_download_var.get()),
+                "llm_enabled": bool(self.llm_var.get()),
+                "llm_model": self.open_llm_model_var.get().strip(),
+                "llm_url": self.open_llm_url_var.get().strip() or "http://127.0.0.1:11434/v1",
+                "ui_language": self.ui_language,
+            }
+            status_text = "Распознаю (GigaAM-v4)…"
+        else:
+            provider = "type"
+            config = self._type_engine_config()
+            status_text = "Распознаю…"
+        job = {
+            "path": path,
+            "paste": paste,
+            "source": source,
+            "audio_path": audio_path,
+            "duration_sec": duration_sec,
+            "provider": provider,
+            "config": config,
+            "cleanup_path": cleanup_path,
+        }
+        self._pending_transcripts += 1
+        if not (self.recording or self.meeting_recording):
+            self.status.config(text=status_text)
             self.root.update_idletasks()
-            request_id = self.next_id
-            self.next_id += 1
-            self.proc.stdin.write(json.dumps({"cmd": "transcribe", "id": request_id, "wav": path}) + "\n")
-            self.proc.stdin.flush()
-            answer = self._read_result(request_id)
-            if answer.get("ok"):
-                self._apply_transcription(
-                    answer.get("text", ""), answer.get("asrText", ""), paste, source, audio_path, duration_sec
-                )
-                self.set_ready_status()
-            else:
-                self.status.config(text="Ошибка распознавания")
-                messagebox.showerror("Ошибка распознавания", answer.get("error", "неизвестно"))
-        except Exception as error:
-            self.status.config(text="Ошибка")
-            messagebox.showerror("Ошибка", str(error))
-        finally:
-            self.update_memory()
+        self._submit_job(("transcribe", job))
 
     def _schedule_open_unload(self):
         self._cancel_open_unload()
@@ -1396,35 +1577,15 @@ class MiniTypeUI:
         self.btn_unload.config(state="disabled")
         self.status.config(text="Движок выгружен автоматически (простой)")
 
-    def download_open_model_blocking(self):
-        spec = open_asr.MODEL_SPEC
-        last_percent = [-1]
-
-        def progress(done, size):
-            percent = int(done * 100 / size) if size else 100
-            if percent != last_percent[0] and (percent >= 100 or percent // 5 != last_percent[0] // 5 or last_percent[0] < 0):
-                last_percent[0] = percent
-                try:
-                    self.status.config(text=f"Скачиваю модель {spec['label']}… {percent}%")
-                    self.root.update_idletasks()
-                except Exception:
-                    pass
-
-        try:
-            open_asr.download_gigaam(self.open_model_dir, progress)
-        except Exception as error:
-            self.status.config(text="Ошибка загрузки модели")
-            raise RuntimeError("не удалось скачать модель " + open_asr.MODEL_ID + ": " + str(error))
-        self.status.config(text=f"Модель {spec['label']} скачана")
-        if self.model_dialog is not None and self.model_dialog.winfo_exists():
-            self.refresh_models_dialog()
-
     def improve_text_openai(self, text):
         base_url = self.open_llm_url_var.get().strip() or "http://127.0.0.1:11434/v1"
         model = self.open_llm_model_var.get().strip()
+        return self._request_openai_improvement(text, base_url, model, self.ui_language)
+
+    def _request_openai_improvement(self, text, base_url, model, language):
         if not model:
             raise RuntimeError("не указана модель LLM для OpenAI-совместимого сервера")
-        if self.ui_language == "en":
+        if language == "en":
             system_prompt = (
                 "You are an editor of dictated speech. Fix punctuation, capitalization, and obvious recognition "
                 "errors. Do not add new information or paraphrase; return only the corrected text."
@@ -1434,6 +1595,7 @@ class MiniTypeUI:
                 "Ты — редактор надиктованной речи. Исправь пунктуацию, регистр и явные ошибки распознавания. "
                 "Не добавляй новую информацию, не пересказывай, верни только исправленный текст."
             )
+        base_url = base_url or "http://127.0.0.1:11434/v1"
         url = base_url.rstrip("/") + "/chat/completions"
         payload = {
             "model": model,
@@ -1464,28 +1626,6 @@ class MiniTypeUI:
             raise RuntimeError("в ответе LLM-сервера нет choices[0].message.content")
         return str(content).strip()
 
-    def transcribe_open(self, path, paste, source, audio_path, duration_sec):
-        self._cancel_open_unload()
-        if not open_asr.is_downloaded(self.open_model_dir):
-            if self.auto_download_var.get():
-                self.download_open_model_blocking()
-            else:
-                raise RuntimeError(
-                    "Модель GigaAM-v4 не скачана. Нажмите «Модели…» или включите автоскачивание."
-                )
-        self.status.config(text="Распознаю (GigaAM-v4)…")
-        self.root.update_idletasks()
-        text = open_asr.transcribe_wav(self.open_model_dir, path)
-        asr_text = text
-        if self.llm_var.get() and self.open_llm_model_var.get().strip():
-            self.status.config(text="Улучшаю текст локальной LLM…")
-            self.root.update_idletasks()
-            text = self.improve_text_openai(text)
-        self._apply_transcription(text, asr_text, paste, source, audio_path, duration_sec)
-        self.status.config(text="Готово (GigaAM-v4)")
-        self.btn_unload.config(state="normal")
-        self._schedule_open_unload()
-
     def _save_improved_text(self, improved, source_text):
         self.text.delete("1.0", "end")
         self.text.insert("1.0", improved)
@@ -1503,52 +1643,36 @@ class MiniTypeUI:
         if not source_text:
             messagebox.showinfo("Улучшение текста", "Сначала распознайте или введите текст.")
             return
-        if self.current_asr_provider() == "open":
-            try:
-                if not self.llm_var.get() or not self.open_llm_model_var.get().strip():
-                    messagebox.showwarning(
-                        "Локальная LLM",
-                        "LLM-улучшение выключено. Включите галочку «Улучшать локальной LLM» и укажите модель OpenAI-совместимого сервера в настройках.",
-                    )
-                    return
-                self.status.config(text="Улучшаю текст локальной LLM…")
-                self.root.update_idletasks()
-                improved = self.apply_vocab(self.improve_text_openai(source_text))
-                self._save_improved_text(improved, source_text)
-                self.status.config(text="Готово (GigaAM-v4)")
-            except Exception as error:
-                self.status.config(text="Ошибка LLM")
-                messagebox.showerror("Ошибка LLM", str(error))
-            finally:
-                self.update_memory()
-            return
-        try:
-            self.start_engine()
-            if not self.llm_active:
+        provider = "open" if self.current_asr_provider() == "open" else "type"
+        if provider == "open":
+            if not self.llm_var.get() or not self.open_llm_model_var.get().strip():
+                messagebox.showwarning(
+                    "Локальная LLM",
+                    "LLM-улучшение выключено. Включите галочку «Улучшать локальной LLM» и укажите модель OpenAI-совместимого сервера в настройках.",
+                )
+                return
+            config = {
+                "llm_url": self.open_llm_url_var.get().strip() or "http://127.0.0.1:11434/v1",
+                "llm_model": self.open_llm_model_var.get().strip(),
+                "ui_language": self.ui_language,
+            }
+        else:
+            if not self.llm_var.get():
                 messagebox.showwarning(
                     "Локальная LLM",
                     "LLM-улучшение выключено. Включите галочку «Улучшать локальной LLM» и перезапустите движок.",
                 )
                 return
-            self.status.config(text="Улучшаю текст локальной LLM…")
-            self.root.update_idletasks()
-            request_id = self.next_id
-            self.next_id += 1
-            self.proc.stdin.write(json.dumps({"cmd": "process", "id": request_id, "text": source_text}) + "\n")
-            self.proc.stdin.flush()
-            answer = self._read_result(request_id)
-            if answer.get("ok"):
-                improved = self.apply_vocab(answer.get("text", ""))
-                self._save_improved_text(improved, source_text)
-                self.set_ready_status()
-            else:
-                self.status.config(text="Ошибка LLM")
-                messagebox.showerror("Ошибка LLM", answer.get("error", "неизвестно"))
-        except Exception as error:
-            self.status.config(text="Ошибка LLM")
-            messagebox.showerror("Ошибка LLM", str(error))
-        finally:
-            self.update_memory()
+            config = self._type_engine_config()
+        job = {
+            "provider": provider,
+            "source_text": source_text,
+            "config": config,
+            "vocab": copy.deepcopy(self.vocab),
+        }
+        self.status.config(text="Улучшаю текст локальной LLM…")
+        self.root.update_idletasks()
+        self._submit_job(("process_text", job))
 
     def pick_wav(self):
         path = filedialog.askopenfilename(
@@ -1623,18 +1747,7 @@ class MiniTypeUI:
             self.play_cue()
             self.status.config(text="● Идёт запись встречи… нажмите «Встреча» ещё раз для остановки")
             self.root.update_idletasks()
-            if self.current_asr_provider() == "type":
-                try:
-                    self.start_engine()
-                except Exception as error:
-                    self.meeting_recording = False
-                    self.stop_audio_capture()
-                    messagebox.showerror("Движок", str(error))
-                    return
-                if self.meeting_recording:
-                    self.status.config(
-                        text=f"● Запись встречи… движок готов (PID {self.proc.pid}) · нажмите «Встреча» для остановки"
-                    )
+            self._warmup_if_needed()
         else:
             self.meeting_recording = False
             pcm = self.stop_audio_capture()
@@ -1643,27 +1756,58 @@ class MiniTypeUI:
                 self.status.config(text="Слишком короткая запись встречи")
                 return
             duration = len(pcm) / 32000.0
-            if self.save_audio_var.get():
-                path = history.save_audio_pcm(pcm, self.audio_dir, prefix="Meeting")
-                saved = True
-            else:
-                path = self.save_pcm_to_wav(pcm)
-                saved = False
+            path = ""
+            saved = False
             try:
-                self.transcribe(path, paste=False, source="meeting", audio_path=path if saved else "", duration_sec=duration)
-            finally:
-                if not saved:
+                if self.save_audio_var.get():
+                    path = history.save_audio_pcm(pcm, self.audio_dir, prefix="Meeting")
+                    saved = True
+                else:
+                    path = self.save_pcm_to_wav(pcm)
+                self.transcribe(
+                    path,
+                    paste=False,
+                    source="meeting",
+                    audio_path=path if saved else "",
+                    duration_sec=duration,
+                    cleanup_path="" if saved else path,
+                )
+            except Exception as error:
+                if path and not saved:
                     try:
                         os.remove(path)
                     except OSError:
                         pass
+                self.status.config(text="Ошибка")
+                messagebox.showerror("Ошибка", str(error))
 
     def paste_text(self, text):
         self.root.clipboard_clear()
         self.root.clipboard_append(text)
         self.root.update()
-        if self.auto_paste_var.get():
-            send_ctrl_v()
+        if not self.auto_paste_var.get():
+            return
+        self._paste_pending.append(text)
+        self._flush_paste_queue()
+
+    def _retry_paste_queue(self):
+        self._paste_retry_id = None
+        self._flush_paste_queue()
+
+    def _flush_paste_queue(self):
+        if not self._paste_pending or self._paste_retry_id is not None:
+            return
+        if modifiers_currently_down():
+            # Режим «Удерживать»: пока физически зажаты модификаторы, Ctrl+V придёт как Ctrl+Alt+V.
+            self._paste_retry_id = self.root.after(60, self._retry_paste_queue)
+            return
+        text = self._paste_pending.pop(0)
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        self.root.update()
+        send_ctrl_v()
+        if self._paste_pending:
+            self._paste_retry_id = self.root.after(120, self._retry_paste_queue)
 
     def save_pcm_to_wav(self, pcm):
         fd, path = tempfile.mkstemp(prefix="type-mini-", suffix=".wav")
@@ -1696,18 +1840,7 @@ class MiniTypeUI:
             self.play_cue()
             self.status.config(text="● Идёт запись… нажмите горячую клавишу для остановки")
             self.root.update_idletasks()
-            if self.current_asr_provider() == "type":
-                try:
-                    self.start_engine()
-                except Exception as error:
-                    self.recording = False
-                    self.stop_audio_capture()
-                    messagebox.showerror("Движок", str(error))
-                    return
-                if self.recording:
-                    self.status.config(
-                        text=f"● Запись… движок готов (PID {self.proc.pid}) · нажмите горячую клавишу для остановки"
-                    )
+            self._warmup_if_needed()
         else:
             self.recording = False
             pcm = self.stop_audio_capture()
@@ -1716,20 +1849,30 @@ class MiniTypeUI:
                 self.status.config(text="Слишком короткая запись")
                 return
             duration = len(pcm) / 32000.0
-            if self.save_audio_var.get():
-                path = history.save_audio_pcm(pcm, self.audio_dir)
-                saved = True
-            else:
-                path = self.save_pcm_to_wav(pcm)
-                saved = False
+            path = ""
+            saved = False
             try:
-                self.transcribe(path, paste=True, source=self.audio_source, audio_path=path if saved else "", duration_sec=duration)
-            finally:
-                if not saved:
+                if self.save_audio_var.get():
+                    path = history.save_audio_pcm(pcm, self.audio_dir)
+                    saved = True
+                else:
+                    path = self.save_pcm_to_wav(pcm)
+                self.transcribe(
+                    path,
+                    paste=True,
+                    source=self.audio_source,
+                    audio_path=path if saved else "",
+                    duration_sec=duration,
+                    cleanup_path="" if saved else path,
+                )
+            except Exception as error:
+                if path and not saved:
                     try:
                         os.remove(path)
                     except OSError:
                         pass
+                self.status.config(text="Ошибка")
+                messagebox.showerror("Ошибка", str(error))
 
     def hide_to_tray(self):
         if self.tray is not None:
@@ -1756,6 +1899,7 @@ class MiniTypeUI:
             self.tray.stop()
         self.stop_engine()
         open_asr.unload()
+        self._shutdown_worker()
         self.root.destroy()
 
     def open_history(self):
@@ -2206,6 +2350,100 @@ class MiniTypeUI:
             self.save_vocab_ui()
             self.refresh_vocab_lists()
 
+    # --- Обработка событий фонового воркера ---
+
+    def _handle_transcribe_done(self, event):
+        _, job, text, asr_text, error = event
+        self._pending_transcripts = max(0, self._pending_transcripts - 1)
+        provider = job.get("provider")
+        if error:
+            if not (self.recording or self.meeting_recording):
+                self.status.config(text="Ошибка распознавания")
+            messagebox.showerror("Ошибка распознавания", error)
+            return
+        self._apply_transcription(
+            text, asr_text, job.get("paste"), job.get("source", "wav"),
+            job.get("audio_path", ""), job.get("duration_sec", 0),
+        )
+        if provider == "open":
+            self.btn_unload.config(state="normal")
+            self._schedule_open_unload()
+        elif provider == "type" and self.proc and self.proc.poll() is None:
+            self.btn_unload.config(state="normal")
+        if self.recording or self.meeting_recording:
+            return
+        if provider == "cloud":
+            self.status.config(text="Готово (облачный API)")
+        elif provider == "open":
+            self.status.config(text="Готово (GigaAM-v4)")
+        elif self._pending_transcripts == 0 and self.proc and self.proc.poll() is None:
+            self.set_ready_status()
+        else:
+            self.status.config(text="Распознаю…")
+
+    def _handle_llm_done(self, event):
+        _, job, improved, kind, message = event
+        if kind == "warning":
+            if not (self.recording or self.meeting_recording) and self.proc and self.proc.poll() is None:
+                self.set_ready_status()
+            messagebox.showwarning("Локальная LLM", message)
+            return
+        if kind == "error":
+            self.status.config(text="Ошибка LLM")
+            messagebox.showerror("Ошибка LLM", message)
+            return
+        self._save_improved_text(improved, job["source_text"])
+        if self.recording or self.meeting_recording:
+            return
+        if job.get("provider") == "open":
+            self.status.config(text="Готово (GigaAM-v4)")
+        elif self.proc and self.proc.poll() is None:
+            self.set_ready_status()
+
+    def _handle_engine_ready(self):
+        self.btn_unload.config(state="normal")
+        if self.recording and self.proc:
+            self.status.config(
+                text=f"● Запись… движок готов (PID {self.proc.pid}) · нажмите горячую клавишу для остановки"
+            )
+        elif self.meeting_recording and self.proc:
+            self.status.config(
+                text=f"● Запись встречи… движок готов (PID {self.proc.pid}) · нажмите «Встреча» для остановки"
+            )
+        elif self.proc and self.proc.poll() is None and self._pending_transcripts == 0:
+            self.set_ready_status()
+
+    def _handle_engine_failed(self, message):
+        if self.recording or self.meeting_recording:
+            self.recording = False
+            self.meeting_recording = False
+            try:
+                self.stop_audio_capture()
+            except Exception:
+                pass
+        self.status.config(text="Ошибка")
+        messagebox.showerror("Движок", message)
+
+    def _handle_engine_stopped(self):
+        self.btn_unload.config(state="disabled")
+        if not (self.recording or self.meeting_recording):
+            self.status.config(text="Движок выгружен")
+
+    def _handle_download_progress(self, event):
+        _, context, percent = event
+        if context == "open":
+            label = open_asr.MODEL_SPEC["label"]
+        elif isinstance(context, tuple) and len(context) == 2 and context[0] == "llm":
+            model_id = context[1]
+            label = model_manager.MODELS.get(model_id, {}).get("label", model_id)
+        else:
+            label = str(context)
+        self.status.config(text=f"Скачиваю модель {label}… {percent}%")
+        if percent >= 100:
+            self.status.config(text=f"Модель {label} скачана")
+            if self.model_dialog is not None and self.model_dialog.winfo_exists():
+                self.refresh_models_dialog()
+
     def _poll_events(self):
         while True:
             try:
@@ -2229,6 +2467,21 @@ class MiniTypeUI:
                     return
             elif isinstance(event, tuple) and event[0] in ("model_progress", "model_done"):
                 self._handle_model_event(event)
+            elif isinstance(event, tuple) and event[0] == "transcribe_done":
+                self._handle_transcribe_done(event)
+            elif isinstance(event, tuple) and event[0] == "llm_done":
+                self._handle_llm_done(event)
+            elif isinstance(event, tuple) and event[0] == "engine_ready":
+                self._handle_engine_ready()
+            elif isinstance(event, tuple) and event[0] == "engine_failed":
+                self._handle_engine_failed(event[1])
+            elif isinstance(event, tuple) and event[0] == "engine_stopped":
+                self._handle_engine_stopped()
+            elif isinstance(event, tuple) and event[0] == "download_progress":
+                self._handle_download_progress(event)
+            elif isinstance(event, tuple) and event[0] == "worker_error":
+                self.status.config(text="Ошибка")
+                messagebox.showerror("Ошибка", str(event[1]))
             elif isinstance(event, tuple):
                 self._handle_update_event(event)
         self.root.after(80, self._poll_events)
