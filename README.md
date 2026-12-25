@@ -104,6 +104,14 @@ On first launch, the default dictation hotkey is `Ctrl+Alt+Space`. A single pres
 - Keep user data, downloaded models, and original binaries out of commits.
 - UI strings for both Russian and English live in `i18n.py`; tooltips live in `ui_tooltip.py`.
 
+## Contributing
+
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md), follow the [Code of Conduct](CODE_OF_CONDUCT.md), and use the issue and pull request templates.
+
+- Security reports: follow [SECURITY.md](SECURITY.md) — do not open a public issue.
+- Support and troubleshooting: see [SUPPORT.md](SUPPORT.md).
+- Release history: see [CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
 TypeMini source code is released under the MIT License. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md) for attribution and third-party component notes.

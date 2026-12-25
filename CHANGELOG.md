@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to TypeMini are documented in this file.
+
+The format is based on Keep a Changelog, and this project adheres to Semantic Versioning where practical.
+
+## [Unreleased]
+
+### Added
+
+- English interface localization and language selector
+- Issue templates, pull request template, contributing guide, security policy, and code of conduct
+
+## [0.1.0] - 2026-12-25
+
+### Added
+
+- Lightweight Tkinter shell around the local GigaType/GigaAM runtime
+- Local speech recognition and GigaEdit LLM text processing with giga600m/giga3b model choice
+- Optional OpenAI-compatible cloud transcription
+- Microphone, system audio (WASAPI loopback), and combined audio capture
+- Global hotkey toggle and hold modes, automatic paste, system tray, autostart
+- Configurable engine idle unload and model folder selection
+- Automatic model download with resume and SHA-256 verification
+- History, semantic search, notes, export, audio saving and cleanup
+- Local `.ics` calendar support and “Start meeting”
+- Custom words and automatic replacement dictionary
+- Update notification without automatic installation
+- Russian and English UI, secondary-monitor placement
+- English README, MIT license, attribution notice, requirements and gitignore
