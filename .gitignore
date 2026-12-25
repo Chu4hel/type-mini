@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+
+# Runtime / user data
+settings.json
+history.jsonl
+vocab.json
+latest_seen.txt
+update-seen.json
+*.wav
+*.mp3
+*.log
+*.part
+*.tmp
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Environment / secrets
+.env
+.env.*
+*.key
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,572 @@
+# Низкоуровневые Win32-помощники для лёгкой оболочки: микрофон (winmm),
+# глобальная горячая клавиша (RegisterHotKey) и вставка текста (Ctrl+V).
+import ctypes
+import ctypes.wintypes as wt
+import os
+import threading
+import winreg
+
+user32 = ctypes.windll.user32
+winmm = ctypes.windll.winmm
+shell32 = ctypes.windll.shell32
+kernel32 = ctypes.windll.kernel32
+
+MOD_ALT = 0x0001
+MOD_CONTROL = 0x0002
+MOD_SHIFT = 0x0004
+MOD_WIN = 0x0008
+MOD_NOREPEAT = 0x4000
+WM_HOTKEY = 0x0312
+WM_APP = 0x8000
+WM_QUIT_MSG = WM_APP + 1
+WAVE_MAPPER = -1 & 0xFFFFFFFF
+CALLBACK_FUNCTION = 0x00030000
+WIM_DATA = 0x03C0
+WHDR_DONE = 0x00000001
+
+
+class WAVEFORMATEX(ctypes.Structure):
+    _fields_ = [
+        ("wFormatTag", wt.WORD),
+        ("nChannels", wt.WORD),
+        ("nSamplesPerSec", wt.DWORD),
+        ("nAvgBytesPerSec", wt.DWORD),
+        ("nBlockAlign", wt.WORD),
+        ("wBitsPerSample", wt.WORD),
+        ("cbSize", wt.WORD),
+    ]
+
+
+class WAVEHDR(ctypes.Structure):
+    _fields_ = [
+        ("lpData", ctypes.c_void_p),
+        ("dwBufferLength", wt.DWORD),
+        ("dwBytesRecorded", wt.DWORD),
+        ("dwUser", ctypes.c_size_t),
+        ("dwFlags", wt.DWORD),
+        ("dwLoops", wt.DWORD),
+        ("lpNext", ctypes.c_void_p),
+        ("reserved", ctypes.c_size_t),
+    ]
+
+
+WAVEINPROC = ctypes.WINFUNCTYPE(None, ctypes.c_void_p, wt.UINT, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t)
+winmm.waveInOpen.argtypes = [ctypes.POINTER(ctypes.c_void_p), wt.UINT, ctypes.POINTER(WAVEFORMATEX), WAVEINPROC, ctypes.c_size_t, wt.DWORD]
+winmm.waveInOpen.restype = wt.UINT
+winmm.waveInPrepareHeader.argtypes = [ctypes.c_void_p, ctypes.POINTER(WAVEHDR), wt.UINT]
+winmm.waveInPrepareHeader.restype = wt.UINT
+winmm.waveInUnprepareHeader.argtypes = [ctypes.c_void_p, ctypes.POINTER(WAVEHDR), wt.UINT]
+winmm.waveInUnprepareHeader.restype = wt.UINT
+winmm.waveInAddBuffer.argtypes = [ctypes.c_void_p, ctypes.POINTER(WAVEHDR), wt.UINT]
+winmm.waveInAddBuffer.restype = wt.UINT
+winmm.waveInStart.argtypes = [ctypes.c_void_p]
+winmm.waveInStart.restype = wt.UINT
+winmm.waveInStop.argtypes = [ctypes.c_void_p]
+winmm.waveInStop.restype = wt.UINT
+winmm.waveInReset.argtypes = [ctypes.c_void_p]
+winmm.waveInReset.restype = wt.UINT
+winmm.waveInClose.argtypes = [ctypes.c_void_p]
+winmm.waveInClose.restype = wt.UINT
+
+
+class WAVEINCAPSW(ctypes.Structure):
+    _fields_ = [
+        ("wMid", wt.WORD),
+        ("wPid", wt.WORD),
+        ("vDriverVersion", wt.UINT),
+        ("szPname", wt.WCHAR * 32),
+        ("dwFormats", wt.DWORD),
+        ("wChannels", wt.WORD),
+        ("wReserved1", wt.WORD),
+    ]
+
+
+winmm.waveInGetNumDevs.argtypes = []
+winmm.waveInGetNumDevs.restype = wt.UINT
+winmm.waveInGetDevCapsW.argtypes = [ctypes.c_size_t, ctypes.POINTER(WAVEINCAPSW), wt.UINT]
+winmm.waveInGetDevCapsW.restype = wt.UINT
+
+
+def list_input_devices():
+    devices = []
+    try:
+        count = winmm.waveInGetNumDevs()
+        for index in range(count):
+            caps = WAVEINCAPSW()
+            if winmm.waveInGetDevCapsW(index, ctypes.byref(caps), ctypes.sizeof(WAVEINCAPSW)) == 0:
+                devices.append((index, caps.szPname))
+    except Exception:
+        pass
+    return devices
+
+
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wt.DWORD),
+        ("rcMonitor", wt.RECT),
+        ("rcWork", wt.RECT),
+        ("dwFlags", wt.DWORD),
+    ]
+
+
+MONITORENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, wt.HDC, ctypes.POINTER(wt.RECT), ctypes.c_size_t)
+user32.EnumDisplayMonitors.argtypes = [wt.HDC, ctypes.c_void_p, MONITORENUMPROC, ctypes.c_size_t]
+user32.EnumDisplayMonitors.restype = wt.BOOL
+user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.POINTER(MONITORINFO)]
+user32.GetMonitorInfoW.restype = wt.BOOL
+
+
+def get_monitor_work_areas():
+    """Список рабочих областей мониторов: [(x, y, w, h, is_primary), ...]."""
+    monitors = []
+
+    def callback(hmonitor, _hdc, _rect, _lparam):
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        if user32.GetMonitorInfoW(hmonitor, ctypes.byref(info)):
+            work = info.rcWork
+            monitors.append((
+                work.left, work.top, work.right - work.left, work.bottom - work.top,
+                bool(info.dwFlags & 1),
+            ))
+        return True
+
+    try:
+        callback_proc = MONITORENUMPROC(callback)
+        user32.EnumDisplayMonitors(None, None, callback_proc, 0)
+    except Exception:
+        pass
+    return monitors
+
+
+def get_secondary_work_area():
+    """Рабочая область дополнительного монитора (если он есть), иначе None."""
+    monitors = get_monitor_work_areas()
+    secondary = [item for item in monitors if not item[4]]
+    if secondary:
+        return secondary[0][:4]
+    return None
+
+
+def set_autostart(enabled, command, name="TypeMini"):
+    key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
+        if enabled:
+            winreg.SetValueEx(key, name, 0, winreg.REG_SZ, command)
+        else:
+            try:
+                winreg.DeleteValue(key, name)
+            except FileNotFoundError:
+                pass
+
+
+def is_autostart_enabled(name="TypeMini"):
+    key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_READ) as key:
+            value, _ = winreg.QueryValueEx(key, name)
+            return bool(value)
+    except OSError:
+        return False
+
+user32.CreateWindowExW.argtypes = [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID]
+user32.CreateWindowExW.restype = wt.HWND
+user32.RegisterHotKey.argtypes = [wt.HWND, ctypes.c_int, wt.UINT, wt.UINT]
+user32.RegisterHotKey.restype = wt.BOOL
+user32.UnregisterHotKey.argtypes = [wt.HWND, ctypes.c_int]
+user32.UnregisterHotKey.restype = wt.BOOL
+user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+user32.PostMessageW.restype = wt.BOOL
+user32.DestroyWindow.argtypes = [wt.HWND]
+user32.DestroyWindow.restype = wt.BOOL
+user32.GetMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT]
+user32.GetMessageW.restype = ctypes.c_int
+user32.keybd_event.argtypes = [wt.BYTE, wt.BYTE, wt.DWORD, ctypes.c_size_t]
+user32.keybd_event.restype = None
+
+
+class MicRecorder:
+    """Запись с микрофона в PCM 16 кГц, 16 бит, моно через winmm.waveIn."""
+
+    def __init__(self, device_id=None):
+        self.device_id = WAVE_MAPPER if device_id is None else int(device_id)
+        self._handle = None
+        self._callback = None
+        self._buffers = []
+        self._headers = []
+        self._chunks = []
+        self._active = False
+
+    def _on_data(self, hwi, u_msg, _instance, param1, _param2):
+        if u_msg == WIM_DATA and self._active:
+            header = ctypes.cast(param1, ctypes.POINTER(WAVEHDR)).contents
+            if header.dwBytesRecorded:
+                self._chunks.append(ctypes.string_at(header.lpData, header.dwBytesRecorded))
+            header.dwFlags &= ~WHDR_DONE
+            winmm.waveInAddBuffer(hwi, ctypes.cast(param1, ctypes.POINTER(WAVEHDR)), ctypes.sizeof(WAVEHDR))
+        return 0
+
+    def start(self):
+        if self._handle:
+            raise RuntimeError("запись уже идёт")
+        fmt = WAVEFORMATEX()
+        fmt.wFormatTag = 1
+        fmt.nChannels = 1
+        fmt.nSamplesPerSec = 16000
+        fmt.wBitsPerSample = 16
+        fmt.nBlockAlign = 2
+        fmt.nAvgBytesPerSec = 32000
+        fmt.cbSize = 0
+        self._handle = ctypes.c_void_p()
+        self._callback = WAVEINPROC(self._on_data)
+        self._chunks = []
+        self._active = True
+        result = winmm.waveInOpen(ctypes.byref(self._handle), self.device_id, ctypes.byref(fmt), self._callback, 0, CALLBACK_FUNCTION)
+        if result != 0:
+            self._handle = None
+            self._active = False
+            raise OSError(f"не удалось открыть микрофон (код {result})")
+        self._buffers = []
+        self._headers = []
+        for _ in range(4):
+            buffer = ctypes.create_string_buffer(16000)  # 0,5 с
+            header = WAVEHDR()
+            header.lpData = ctypes.cast(buffer, ctypes.c_void_p)
+            header.dwBufferLength = 16000
+            if winmm.waveInPrepareHeader(self._handle, ctypes.byref(header), ctypes.sizeof(WAVEHDR)) != 0:
+                self.stop()
+                raise OSError("waveInPrepareHeader failed")
+            if winmm.waveInAddBuffer(self._handle, ctypes.byref(header), ctypes.sizeof(WAVEHDR)) != 0:
+                self.stop()
+                raise OSError("waveInAddBuffer failed")
+            self._buffers.append(buffer)
+            self._headers.append(header)
+        if winmm.waveInStart(self._handle) != 0:
+            self.stop()
+            raise OSError("waveInStart failed")
+
+    def stop(self):
+        if not self._handle:
+            return b""
+        self._active = False
+        handle = self._handle
+        self._handle = None
+        winmm.waveInStop(handle)
+        winmm.waveInReset(handle)
+        data = b"".join(self._chunks)
+        self._chunks = []
+        for header in self._headers:
+            try:
+                winmm.waveInUnprepareHeader(handle, ctypes.byref(header), ctypes.sizeof(WAVEHDR))
+            except Exception:
+                pass
+        winmm.waveInClose(handle)
+        self._buffers = []
+        self._headers = []
+        return data
+
+
+class GlobalHotkey(threading.Thread):
+    """Глобальная горячая клавиша через RegisterHotKey в отдельном потоке."""
+
+    def __init__(self, callback, modifiers=MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, vk=0x20):
+        super().__init__(daemon=True)
+        self.callback = callback
+        self.modifiers = modifiers
+        self.vk = vk
+        self.ready = threading.Event()
+        self.failed = threading.Event()
+        self.hwnd = None
+
+    def run(self):
+        self.hwnd = user32.CreateWindowExW(0, "STATIC", "type-mini-hotkey", 0, 0, 0, 0, 0, None, None, None, None)
+        if not self.hwnd:
+            self.failed.set()
+            self.ready.set()
+            return
+        if not user32.RegisterHotKey(self.hwnd, 1, self.modifiers, self.vk):
+            self.failed.set()
+            self.ready.set()
+            user32.DestroyWindow(self.hwnd)
+            self.hwnd = None
+            return
+        self.ready.set()
+        msg = wt.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            if msg.message == WM_HOTKEY:
+                self.callback()
+            elif msg.message == WM_QUIT_MSG:
+                break
+        user32.UnregisterHotKey(self.hwnd, 1)
+        user32.DestroyWindow(self.hwnd)
+        self.hwnd = None
+
+    def simulate(self):
+        if self.hwnd:
+            user32.PostMessageW(self.hwnd, WM_HOTKEY, 1, 0)
+
+    def stop(self):
+        if self.hwnd:
+            user32.PostMessageW(self.hwnd, WM_QUIT_MSG, 0, 0)
+
+
+def send_ctrl_v():
+    user32.keybd_event(0x11, 0, 0, 0)
+    user32.keybd_event(0x56, 0, 0, 0)
+    user32.keybd_event(0x56, 0, 2, 0)
+    user32.keybd_event(0x11, 0, 2, 0)
+
+
+# --- Глобальная горячая клавиша с отслеживанием нажатия/отпускания (режим «удерживать») ---
+WH_KEYBOARD_LL = 13
+WM_KEYDOWN = 0x0100
+WM_KEYUP = 0x0101
+WM_SYSKEYDOWN = 0x0104
+WM_SYSKEYUP = 0x0105
+WM_QUIT = 0x0012
+
+
+class KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [
+        ("vkCode", wt.DWORD), ("scanCode", wt.DWORD), ("flags", wt.DWORD),
+        ("time", wt.DWORD), ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wt.WPARAM, wt.LPARAM)
+user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wt.HINSTANCE, wt.DWORD]
+user32.SetWindowsHookExW.restype = ctypes.c_void_p
+user32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, wt.WPARAM, wt.LPARAM]
+user32.CallNextHookEx.restype = ctypes.c_ssize_t
+user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+user32.UnhookWindowsHookEx.restype = wt.BOOL
+user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+user32.GetAsyncKeyState.restype = ctypes.c_short
+user32.PostThreadMessageW.argtypes = [wt.DWORD, wt.UINT, wt.WPARAM, wt.LPARAM]
+user32.PostThreadMessageW.restype = wt.BOOL
+kernel32.GetCurrentThreadId.argtypes = []
+kernel32.GetCurrentThreadId.restype = wt.DWORD
+
+
+class GlobalKeyHook(threading.Thread):
+    """Низкоуровневый хук клавиатуры: callback('down') при нажатии и callback('up') при отпускании."""
+
+    def __init__(self, callback, modifiers=0, vk=0x20):
+        super().__init__(daemon=True)
+        self.callback = callback
+        self.modifiers = modifiers
+        self.vk = vk
+        self.ready = threading.Event()
+        self.failed = threading.Event()
+        self._hook = None
+        self._proc = None
+        self._thread_id = None
+        self._down = False
+
+    def _mods_match(self):
+        checks = (
+            (MOD_CONTROL, 0x11),
+            (MOD_ALT, 0x12),
+            (MOD_SHIFT, 0x10),
+            (MOD_WIN, 0x5B),
+        )
+        for flag, vk_mod in checks:
+            if self.modifiers & flag and not (user32.GetAsyncKeyState(vk_mod) & 0x8000):
+                return False
+        return True
+
+    def _hook_cb(self, n_code, w_param, l_param):
+        if n_code == 0:
+            try:
+                info = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                if info.vkCode == self.vk:
+                    if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                        if not self._down and self._mods_match():
+                            self._down = True
+                            self.callback("down")
+                    elif w_param in (WM_KEYUP, WM_SYSKEYUP):
+                        if self._down:
+                            self._down = False
+                            self.callback("up")
+            except Exception:
+                pass
+        return user32.CallNextHookEx(None, n_code, w_param, l_param)
+
+    def run(self):
+        self._thread_id = kernel32.GetCurrentThreadId()
+        self._proc = HOOKPROC(self._hook_cb)
+        self._hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._proc, kernel32.GetModuleHandleW(None), 0)
+        if not self._hook:
+            self.failed.set()
+            self.ready.set()
+            return
+        self.ready.set()
+        message = wt.MSG()
+        while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(message))
+            user32.DispatchMessageW(ctypes.byref(message))
+        user32.UnhookWindowsHookEx(self._hook)
+        self._hook = None
+
+    def stop(self):
+        if self._thread_id:
+            user32.PostThreadMessageW(self._thread_id, WM_QUIT, 0, 0)
+
+
+# --- Системный трей (Shell_NotifyIconW + скрытое окно в отдельном потоке) ---
+NIM_ADD = 0
+NIM_DELETE = 2
+NIF_MESSAGE = 1
+NIF_ICON = 2
+NIF_TIP = 4
+WM_TRAY_CALLBACK = WM_APP + 10
+WM_COMMAND = 0x0111
+WM_LBUTTONUP = 0x0202
+WM_RBUTTONUP = 0x0205
+MF_STRING = 0
+TPM_RIGHTBUTTON = 2
+
+
+class GUID(ctypes.Structure):
+    _fields_ = [("Data1", wt.DWORD), ("Data2", wt.WORD), ("Data3", wt.WORD), ("Data4", ctypes.c_ubyte * 8)]
+
+
+class NOTIFYICONDATAW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wt.DWORD), ("hWnd", wt.HWND), ("uID", wt.UINT), ("uFlags", wt.UINT),
+        ("uCallbackMessage", wt.UINT), ("hIcon", wt.HICON), ("szTip", wt.WCHAR * 128),
+        ("dwState", wt.DWORD), ("dwStateMask", wt.DWORD), ("szInfo", wt.WCHAR * 256),
+        ("uVersion", wt.UINT), ("szInfoTitle", wt.WCHAR * 64), ("dwInfoFlags", wt.DWORD),
+        ("guidItem", GUID), ("hBalloonIcon", wt.HICON),
+    ]
+
+
+WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+
+
+class WNDCLASSW(ctypes.Structure):
+    _fields_ = [
+        ("style", wt.UINT), ("lpfnWndProc", WNDPROC), ("cbClsExtra", ctypes.c_int),
+        ("cbWndExtra", ctypes.c_int), ("hInstance", wt.HINSTANCE), ("hIcon", ctypes.c_void_p),
+        ("hCursor", ctypes.c_void_p), ("hbrBackground", ctypes.c_void_p), ("lpszMenuName", wt.LPCWSTR),
+        ("lpszClassName", wt.LPCWSTR),
+    ]
+
+
+user32.DefWindowProcW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+user32.DefWindowProcW.restype = ctypes.c_ssize_t
+user32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASSW)]
+user32.RegisterClassW.restype = wt.WORD
+user32.UnregisterClassW.argtypes = [wt.LPCWSTR, wt.HINSTANCE]
+user32.UnregisterClassW.restype = wt.BOOL
+user32.DispatchMessageW.argtypes = [ctypes.POINTER(wt.MSG)]
+user32.DispatchMessageW.restype = ctypes.c_ssize_t
+user32.TranslateMessage.argtypes = [ctypes.POINTER(wt.MSG)]
+user32.LoadIconW.argtypes = [wt.HINSTANCE, ctypes.c_void_p]
+user32.LoadIconW.restype = wt.HICON
+user32.CreatePopupMenu.restype = wt.HMENU
+user32.AppendMenuW.argtypes = [wt.HMENU, wt.UINT, ctypes.c_size_t, wt.LPCWSTR]
+user32.AppendMenuW.restype = wt.BOOL
+user32.TrackPopupMenu.argtypes = [wt.HMENU, wt.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.HWND, ctypes.c_void_p]
+user32.TrackPopupMenu.restype = wt.BOOL
+user32.GetCursorPos.argtypes = [ctypes.POINTER(wt.POINT)]
+user32.GetCursorPos.restype = wt.BOOL
+user32.SetForegroundWindow.argtypes = [wt.HWND]
+user32.SetForegroundWindow.restype = wt.BOOL
+user32.DestroyMenu.argtypes = [wt.HMENU]
+user32.DestroyMenu.restype = wt.BOOL
+kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
+kernel32.GetModuleHandleW.restype = wt.HINSTANCE
+shell32.Shell_NotifyIconW.argtypes = [wt.DWORD, ctypes.POINTER(NOTIFYICONDATAW)]
+shell32.Shell_NotifyIconW.restype = wt.BOOL
+
+
+class TrayIcon(threading.Thread):
+    """Иконка в системном трее; left-click — «show», меню — «show»/«exit»."""
+
+    def __init__(self, callback, tip="Type mini"):
+        super().__init__(daemon=True)
+        self.callback = callback
+        self.tip = tip
+        self.ready = threading.Event()
+        self.failed = threading.Event()
+        self.hwnd = None
+        self._wndproc = None
+        self._hicon = None
+
+    def _wnd_proc(self, hwnd, msg, wparam, lparam):
+        if msg == WM_TRAY_CALLBACK:
+            event = lparam & 0xFFFF
+            if event in (WM_LBUTTONUP, 0x0203):
+                self.callback("show")
+            elif event == WM_RBUTTONUP:
+                menu = user32.CreatePopupMenu()
+                user32.AppendMenuW(menu, MF_STRING, 1, "Открыть")
+                user32.AppendMenuW(menu, MF_STRING, 2, "Выход")
+                point = wt.POINT()
+                user32.GetCursorPos(ctypes.byref(point))
+                user32.SetForegroundWindow(hwnd)
+                user32.TrackPopupMenu(menu, TPM_RIGHTBUTTON, point.x, point.y, 0, hwnd, None)
+                user32.PostMessageW(hwnd, 0, 0, 0)
+                user32.DestroyMenu(menu)
+            return 0
+        if msg == WM_COMMAND:
+            command = wparam & 0xFFFF
+            if command == 1:
+                self.callback("show")
+            elif command == 2:
+                self.callback("exit")
+            return 0
+        return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    def run(self):
+        instance = kernel32.GetModuleHandleW(None)
+        class_name = f"TypeMiniTray{os.getpid()}"
+        self._wndproc = WNDPROC(self._wnd_proc)
+        window_class = WNDCLASSW()
+        window_class.style = 0
+        window_class.lpfnWndProc = self._wndproc
+        window_class.cbClsExtra = 0
+        window_class.cbWndExtra = 0
+        window_class.hInstance = instance
+        window_class.lpszClassName = class_name
+        if not user32.RegisterClassW(ctypes.byref(window_class)):
+            self.failed.set()
+            self.ready.set()
+            return
+        hwnd = user32.CreateWindowExW(0, class_name, "TypeMiniTray", 0, 0, 0, 0, 0, None, None, instance, None)
+        if not hwnd:
+            self.failed.set()
+            self.ready.set()
+            return
+        self.hwnd = hwnd
+        self._hicon = user32.LoadIconW(None, 32512)
+        data = NOTIFYICONDATAW()
+        data.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+        data.hWnd = hwnd
+        data.uID = 1
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
+        data.uCallbackMessage = WM_TRAY_CALLBACK
+        data.hIcon = self._hicon
+        data.szTip = self.tip[:127]
+        if not shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(data)):
+            self.failed.set()
+            self.ready.set()
+            user32.DestroyWindow(hwnd)
+            self.hwnd = None
+            return
+        self.ready.set()
+        message = wt.MSG()
+        while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+            if message.message == WM_QUIT_MSG:
+                break
+            user32.TranslateMessage(ctypes.byref(message))
+            user32.DispatchMessageW(ctypes.byref(message))
+        shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(data))
+        user32.DestroyWindow(hwnd)
+        user32.UnregisterClassW(class_name, instance)
+        self.hwnd = None
+
+    def stop(self):
+        if self.hwnd:
+            user32.PostMessageW(self.hwnd, WM_QUIT_MSG, 0, 0)
