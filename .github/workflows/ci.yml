@@ -37,7 +37,7 @@ jobs:
 
       - name: Python import check
         run: |
-          python -c "import i18n, history_store, model_manager, ui_tooltip, vocab_store, semantic_search, calendar_store, wasapi_audio, win_utils; print('imports ok')"
+          python -c "import i18n, history_store, model_manager, open_asr, ui_tooltip, vocab_store, semantic_search, calendar_store, wasapi_audio, win_utils; print('imports ok')"
 
       - name: English localization smoke check
         run: |
@@ -49,7 +49,7 @@ jobs:
       - name: Check repository hygiene
         shell: pwsh
         run: |
-          $forbidden = @('*.tar', '*.onnx', 'gigatype_runtime.node', '*.wav', '*.key')
+          $forbidden = @('*.tar', '*.onnx', '*.weights', 'gigatype_runtime.node', '*.wav', '*.key')
           $found = @()
           foreach ($pattern in $forbidden) {
             $found += Get-ChildItem -Recurse -File -Filter $pattern -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
