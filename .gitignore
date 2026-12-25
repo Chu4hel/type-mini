@@ -4,6 +4,10 @@ __pycache__/
 *.pyo
 .venv/
 venv/
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
 
 # Runtime / user data
 settings.json
