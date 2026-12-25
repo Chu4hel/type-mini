@@ -217,6 +217,7 @@ class WasapiLoopbackRecorder:
         self._ready = threading.Event()
         self._error = None
         self._started = False
+        self._chunks = []
 
     def start(self):
         if self._thread and self._thread.is_alive():
