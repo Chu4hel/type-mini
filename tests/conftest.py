@@ -208,19 +208,19 @@ def app_factory(monkeypatch, tk_session):
     """
     import tkinter as tk
 
-    from typemini import mini_ui
+    from typemini import mini_ui, updates, win_utils
 
-    monkeypatch.setattr(mini_ui, "TrayIcon", _FakeEventThread)
-    monkeypatch.setattr(mini_ui, "GlobalHotkey", _FakeEventThread)
-    monkeypatch.setattr(mini_ui, "GlobalKeyHook", _FakeEventThread)
-    monkeypatch.setattr(mini_ui, "list_input_devices", lambda: [])
+    monkeypatch.setattr(win_utils, "TrayIcon", _FakeEventThread)
+    monkeypatch.setattr(win_utils, "GlobalHotkey", _FakeEventThread)
+    monkeypatch.setattr(win_utils, "GlobalKeyHook", _FakeEventThread)
+    monkeypatch.setattr(win_utils, "list_input_devices", lambda: [])
     monkeypatch.setattr(mini_ui.wasapi_audio, "list_output_devices", lambda: [])
-    monkeypatch.setattr(mini_ui, "modifiers_currently_down", lambda: False)
+    monkeypatch.setattr(win_utils, "modifiers_currently_down", lambda: False)
 
     def _offline_update(url):
         raise RuntimeError("offline in tests")
 
-    monkeypatch.setattr(mini_ui, "fetch_latest_update", _offline_update)
+    monkeypatch.setattr(updates, "fetch_latest_update", _offline_update)
 
     created = []
     messages = []

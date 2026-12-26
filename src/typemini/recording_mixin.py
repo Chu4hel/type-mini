@@ -1,0 +1,200 @@
+# Захват аудио (микрофон/системный звук), запись и запись встречи, вставка текста, звуковые сигналы.
+import os
+import tempfile
+import wave
+import tkinter as tk  # noqa: F401  (оставлено для совместимости)
+
+from tkinter import messagebox
+
+try:
+    import winsound
+except ImportError:  # не Windows — звуковые сигналы просто отключаются
+    winsound = None
+
+from . import history_store as history
+from . import wasapi_audio, win_utils
+
+
+class RecordingMixin:
+    """Запись с микрофона/системного звука и вставка распознанного текста."""
+
+    def start_audio_capture(self):
+        self._mic_recorder = None
+        self._sys_recorder = None
+        if self.audio_source in ("mic", "all"):
+            self._mic_recorder = win_utils.MicRecorder(device_id=self.mic_device)
+            self._mic_recorder.start()
+        if self.audio_source in ("system", "all"):
+            try:
+                self._sys_recorder = wasapi_audio.WasapiLoopbackRecorder(device_id=self.output_device_id or None)
+                self._sys_recorder.start()
+            except Exception:
+                if self._mic_recorder:
+                    try:
+                        self._mic_recorder.stop()
+                    except Exception:
+                        pass
+                    self._mic_recorder = None
+                raise
+
+    def stop_audio_capture(self):
+        mic_pcm = b""
+        system_pcm = b""
+        if self._mic_recorder is not None:
+            try:
+                mic_pcm = self._mic_recorder.stop()
+            except Exception:
+                pass
+            self._mic_recorder = None
+        if self._sys_recorder is not None:
+            try:
+                system_pcm = self._sys_recorder.stop()
+            except Exception:
+                pass
+            self._sys_recorder = None
+        if self.audio_source == "all":
+            return wasapi_audio.mix_pcm16([mic_pcm, system_pcm])
+        if self.audio_source == "system":
+            return system_pcm
+        return mic_pcm
+
+    def toggle_meeting(self):
+        if self.recording:
+            return
+        if not self.meeting_recording:
+            self._cancel_open_unload()
+            try:
+                self.start_audio_capture()
+            except Exception as error:
+                messagebox.showerror("Запись встречи", str(error))
+                return
+            self.meeting_recording = True
+            self.play_cue()
+            self.status.config(text="● Идёт запись встречи… нажмите «Встреча» ещё раз для остановки")
+            self.root.update_idletasks()
+            self._warmup_if_needed()
+        else:
+            self.meeting_recording = False
+            pcm = self.stop_audio_capture()
+            self.play_cue()
+            if len(pcm) < 1600:
+                self.status.config(text="Слишком короткая запись встречи")
+                return
+            duration = len(pcm) / 32000.0
+            path = ""
+            saved = False
+            try:
+                if self.save_audio_var.get():
+                    path = history.save_audio_pcm(pcm, self.audio_dir, prefix="Meeting")
+                    saved = True
+                else:
+                    path = self.save_pcm_to_wav(pcm)
+                self.transcribe(
+                    path,
+                    paste=False,
+                    source="meeting",
+                    audio_path=path if saved else "",
+                    duration_sec=duration,
+                    cleanup_path="" if saved else path,
+                )
+            except Exception as error:
+                if path and not saved:
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+                self.status.config(text="Ошибка")
+                messagebox.showerror("Ошибка", str(error))
+
+    def paste_text(self, text):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        self.root.update()
+        if not self.auto_paste_var.get():
+            return
+        self._paste_pending.append(text)
+        self._flush_paste_queue()
+
+    def _retry_paste_queue(self):
+        self._paste_retry_id = None
+        self._flush_paste_queue()
+
+    def _flush_paste_queue(self):
+        if not self._paste_pending or self._paste_retry_id is not None:
+            return
+        if win_utils.modifiers_currently_down():
+            # Режим «Удерживать»: пока физически зажаты модификаторы, Ctrl+V придёт как Ctrl+Alt+V.
+            self._paste_retry_id = self.root.after(60, self._retry_paste_queue)
+            return
+        text = self._paste_pending.pop(0)
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        self.root.update()
+        win_utils.send_ctrl_v()
+        if self._paste_pending:
+            self._paste_retry_id = self.root.after(120, self._retry_paste_queue)
+
+    def save_pcm_to_wav(self, pcm):
+        fd, path = tempfile.mkstemp(prefix="type-mini-", suffix=".wav")
+        os.close(fd)
+        with wave.open(path, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(16000)
+            wav.writeframes(pcm)
+        return path
+
+    def play_cue(self):
+        if self.sound_var.get() and winsound is not None:
+            try:
+                winsound.MessageBeep(winsound.MB_ICONASTERISK)
+            except Exception:
+                pass
+
+    def toggle_recording(self):
+        if self.meeting_recording:
+            return
+        if not self.recording:
+            self._cancel_open_unload()
+            try:
+                self.start_audio_capture()
+            except Exception as error:
+                messagebox.showerror("Запись", str(error))
+                return
+            self.recording = True
+            self.play_cue()
+            self.status.config(text="● Идёт запись… нажмите горячую клавишу для остановки")
+            self.root.update_idletasks()
+            self._warmup_if_needed()
+        else:
+            self.recording = False
+            pcm = self.stop_audio_capture()
+            self.play_cue()
+            if len(pcm) < 1600:
+                self.status.config(text="Слишком короткая запись")
+                return
+            duration = len(pcm) / 32000.0
+            path = ""
+            saved = False
+            try:
+                if self.save_audio_var.get():
+                    path = history.save_audio_pcm(pcm, self.audio_dir)
+                    saved = True
+                else:
+                    path = self.save_pcm_to_wav(pcm)
+                self.transcribe(
+                    path,
+                    paste=True,
+                    source=self.audio_source,
+                    audio_path=path if saved else "",
+                    duration_sec=duration,
+                    cleanup_path="" if saved else path,
+                )
+            except Exception as error:
+                if path and not saved:
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+                self.status.config(text="Ошибка")
+                messagebox.showerror("Ошибка", str(error))

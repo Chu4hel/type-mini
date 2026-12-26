@@ -14,7 +14,9 @@ from typemini import history_store
 from typemini import i18n
 from typemini import mini_ui
 from typemini import open_asr
+from typemini import updates
 from typemini import vocab_store
+from typemini import win_utils
 
 
 BASE = {"asr_provider": "type", "auto_paste": False, "ui_language": "ru"}
@@ -1124,8 +1126,8 @@ def test_pick_audio_and_notes_folders(app_factory, monkeypatch, tmp_path):
 def test_apply_autostart(app_factory, monkeypatch):
     app, root, messages = app_factory(_settings())
     recorded = []
-    monkeypatch.setattr(mini_ui, "set_autostart", lambda enabled, command, name: recorded.append((enabled, command, name)))
-    monkeypatch.setattr(mini_ui, "is_autostart_enabled", lambda name: False)
+    monkeypatch.setattr(win_utils, "set_autostart", lambda enabled, command, name: recorded.append((enabled, command, name)))
+    monkeypatch.setattr(win_utils, "is_autostart_enabled", lambda name: False)
     app.autostart_var.set(True)
     app.apply_autostart()
     assert recorded and recorded[0][0] is True
@@ -1135,7 +1137,7 @@ def test_apply_autostart(app_factory, monkeypatch):
     def fail(enabled, command, name):
         raise OSError("registry denied")
 
-    monkeypatch.setattr(mini_ui, "set_autostart", fail)
+    monkeypatch.setattr(win_utils, "set_autostart", fail)
     app.autostart_var.set(True)
     app.apply_autostart()
     assert app.autostart_var.get() is False
@@ -1170,7 +1172,7 @@ def test_hotkey_restart_and_apply(app_factory, monkeypatch):
         def stop(self):
             pass
 
-    monkeypatch.setattr(mini_ui, "GlobalHotkey", FailingHotkey)
+    monkeypatch.setattr(win_utils, "GlobalHotkey", FailingHotkey)
     app.hotkey_var.set("Ctrl+Alt+Z")
     app.apply_hotkey()
     assert app.hotkey_spec == "Alt+Q"
@@ -1198,7 +1200,7 @@ def test_activation_mode_toggle(app_factory, monkeypatch):
         def stop(self):
             pass
 
-    monkeypatch.setattr(mini_ui, "GlobalHotkey", FailingHook)
+    monkeypatch.setattr(win_utils, "GlobalHotkey", FailingHook)
     app.activation_var.set("Переключатель")
     app.on_activation_mode_changed()
     assert any("Не удалось включить выбранный режим" in message[2] for message in messages)
@@ -1209,7 +1211,7 @@ def test_activation_mode_toggle(app_factory, monkeypatch):
 
 def test_devices_and_audio_source(app_factory, monkeypatch):
     app, root, messages = app_factory(_settings())
-    monkeypatch.setattr(mini_ui, "list_input_devices", lambda: [(0, "Mic A"), (1, "Mic B")])
+    monkeypatch.setattr(win_utils, "list_input_devices", lambda: [(0, "Mic A"), (1, "Mic B")])
     app.refresh_mics()
     assert list(app.mic_combo.cget("values")) == ["Система по умолчанию", "Mic A (#0)", "Mic B (#1)"]
     assert app.mic_var.get() == "Система по умолчанию"
@@ -1273,7 +1275,7 @@ def test_audio_capture_paths(app_factory, monkeypatch):
         def stop(self):
             return b"\x02\x00" * 800
 
-    monkeypatch.setattr(mini_ui, "MicRecorder", FakeMic)
+    monkeypatch.setattr(win_utils, "MicRecorder", FakeMic)
     monkeypatch.setattr(mini_ui.wasapi_audio, "WasapiLoopbackRecorder", FakeSys)
 
     app.audio_source = "mic"
@@ -1429,7 +1431,7 @@ def test_copy_paste_export_and_clear_audio(app_factory, monkeypatch, tmp_path):
     assert "скопирован" in app.status.cget("text")
 
     pasted = []
-    monkeypatch.setattr(mini_ui, "send_ctrl_v", lambda: pasted.append(1))
+    monkeypatch.setattr(win_utils, "send_ctrl_v", lambda: pasted.append(1))
     app.paste_text("вставка")
     assert app.root.clipboard_get() == "вставка"
     assert pasted == []
@@ -1743,7 +1745,7 @@ def test_update_events_and_async_check(app_factory, root_update, monkeypatch):
     root_update(root, lambda: "проверить не удалось" in app.update_label.cget("text"))
     assert app.update_label.cget("text") == "Обновления: проверить не удалось (сеть или URL)"
 
-    monkeypatch.setattr(mini_ui, "fetch_latest_update", lambda url: {"version": "9.9.9", "url": "https://example.test"})
+    monkeypatch.setattr(updates, "fetch_latest_update", lambda url: {"version": "9.9.9", "url": "https://example.test"})
     app.check_updates_async()
     root_update(root, lambda: mini_ui.read_seen_version() == "9.9.9")
     assert "доступна версия 9.9.9" in app.update_label.cget("text")
@@ -1932,9 +1934,9 @@ def test_engine_ready_and_stopped_ui(app_factory):
 def test_paste_waits_for_modifiers_release(app_factory, monkeypatch):
     app, root, messages = app_factory(_settings())
     state = {"down": True}
-    monkeypatch.setattr(mini_ui, "modifiers_currently_down", lambda: state["down"])
+    monkeypatch.setattr(win_utils, "modifiers_currently_down", lambda: state["down"])
     sent = []
-    monkeypatch.setattr(mini_ui, "send_ctrl_v", lambda: sent.append(1))
+    monkeypatch.setattr(win_utils, "send_ctrl_v", lambda: sent.append(1))
     app.auto_paste_var.set(True)
 
     app.paste_text("A")
