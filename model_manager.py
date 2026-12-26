@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import shutil
 import urllib.error
 import urllib.request
 
@@ -108,6 +109,215 @@ def ensure_layout(model_root):
     }
     _write_if_changed(os.path.join(model_root, "meta.json"), json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
     return model_root
+
+
+COPY_CHUNK_SIZE = 4 * 1024 * 1024
+
+
+def _normalized_path(path):
+    return os.path.normcase(os.path.abspath(path))
+
+
+def is_subpath(child, parent):
+    """Return True when ``child`` is located inside ``parent`` (or equals it)."""
+    child_norm = _normalized_path(child)
+    parent_norm = _normalized_path(parent)
+    try:
+        return os.path.commonpath([child_norm, parent_norm]) == parent_norm
+    except ValueError:
+        return False
+
+
+def _has_payload(directory, ignore=("meta.json",)):
+    """Return True when the directory contains real model files.
+
+    Args:
+        directory: Folder to inspect.
+        ignore: Relative file names at the folder root that are generated
+            layout metadata rather than model data.
+    """
+    if not os.path.isdir(directory):
+        return False
+    ignored = {os.path.normcase(name) for name in ignore}
+    for current, _dirs, files in os.walk(directory):
+        for name in files:
+            relative = os.path.relpath(os.path.join(current, name), directory)
+            if os.path.normcase(relative) in ignored:
+                continue
+            return True
+    return False
+
+
+def available_model_ids(model_root):
+    """Return ids of GigaType LLM models that have files in ``model_root``."""
+    return [model_id for model_id in MODELS if _has_payload(model_directory(model_root, model_id))]
+
+
+def _collect_move_items(source_root, dest_root, extra=None):
+    items = []
+    for model_id in available_model_ids(source_root):
+        spec = MODELS[model_id]
+        items.append({
+            "id": model_id,
+            "label": spec["label"],
+            "source": os.path.join(source_root, spec["directory"]),
+            "dest": os.path.join(dest_root, spec["directory"]),
+            "ignore": ("meta.json",),
+        })
+    for entry in extra or ():
+        source = os.path.abspath(entry["source"])
+        dest = os.path.abspath(entry["dest"])
+        if _normalized_path(source) == _normalized_path(dest):
+            items.append({
+                "id": entry["id"],
+                "label": entry["label"],
+                "source": None,
+                "dest": dest,
+                "ignore": (),
+            })
+            continue
+        if is_subpath(dest, source):
+            raise ValueError(f"новую папку нельзя выбрать внутри папки модели «{entry['label']}»")
+        if _has_payload(source, ignore=()):
+            items.append({
+                "id": entry["id"],
+                "label": entry["label"],
+                "source": source,
+                "dest": dest,
+                "ignore": (),
+            })
+    return items
+
+
+def move_conflicts(source_root, dest_root, extra=None):
+    """Return labels of models that already exist in ``dest_root``."""
+    conflicts = []
+    for item in _collect_move_items(source_root, dest_root, extra):
+        if item["source"] is None:
+            continue
+        if _has_payload(item["dest"], ignore=item["ignore"]):
+            conflicts.append(item["label"])
+    return conflicts
+
+
+def move_models(source_root, dest_root, extra=None, progress=None):
+    """Move downloaded models to a new model folder and prepare its layout.
+
+    Every model directory is copied to ``dest_root`` with progress reporting
+    and a size check, the layout is created in the new folder, and only then
+    are the old source directories removed. On a copy error the destination is
+    rolled back and the source stays intact.
+
+    Args:
+        source_root: Current model folder.
+        dest_root: New model folder.
+        extra: Optional iterable of dicts ``{"id", "label", "source", "dest"}``
+            describing additional model folders (for example the open GigaAM
+            model). An entry whose source and destination match is left in place.
+        progress: Optional callback ``progress(done_bytes, total_bytes)``.
+
+    Returns:
+        Summary dict with ``dest_root``, ``items`` (id, label, dest), ``bytes``
+        moved and ``warnings`` (for example, old files that could not be removed).
+
+    Raises:
+        ValueError: If the destination equals or lies inside the source folder
+            or already contains one of the models.
+        OSError: If copying or layout creation fails; the destination is rolled back.
+    """
+    source_root = os.path.abspath(source_root)
+    dest_root = os.path.abspath(dest_root)
+    if _normalized_path(source_root) == _normalized_path(dest_root):
+        raise ValueError("новая папка совпадает с текущей папкой моделей")
+    if is_subpath(dest_root, source_root):
+        raise ValueError("новую папку нельзя выбрать внутри текущей папки моделей")
+    items = _collect_move_items(source_root, dest_root, extra)
+    if not items:
+        return {
+            "source_root": source_root,
+            "dest_root": dest_root,
+            "items": [],
+            "bytes": 0,
+            "warnings": [],
+        }
+    for item in items:
+        if item["source"] is None:
+            continue
+        if _has_payload(item["dest"], ignore=item["ignore"]):
+            raise ValueError(f"в выбранной папке уже есть модель «{item['label']}»")
+    ensure_layout(dest_root)
+    files = []
+    for item in items:
+        if item["source"] is None:
+            continue
+        ignored = {os.path.normcase(name) for name in item["ignore"]}
+        for current, _dirs, names in os.walk(item["source"]):
+            for name in sorted(names):
+                full = os.path.join(current, name)
+                relative = os.path.relpath(full, item["source"])
+                if os.path.normcase(relative) in ignored:
+                    continue
+                files.append((full, os.path.join(item["dest"], relative)))
+    total = sum(os.path.getsize(full) for full, _dest in files)
+    done = 0
+    copied = []
+    created_dirs = []
+    temp = None
+    try:
+        for full, dest_file in files:
+            parent = os.path.dirname(dest_file)
+            if not os.path.isdir(parent):
+                os.makedirs(parent, exist_ok=True)
+                created_dirs.append(parent)
+            temp = dest_file + ".moving"
+            with open(full, "rb") as reader, open(temp, "wb") as writer:
+                while True:
+                    chunk = reader.read(COPY_CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    writer.write(chunk)
+                    done += len(chunk)
+                    if progress:
+                        progress(done, total)
+            if os.path.getsize(temp) != os.path.getsize(full):
+                raise OSError(f"не удалось скопировать файл {full}")
+            os.replace(temp, dest_file)
+            temp = None
+            copied.append(dest_file)
+    except Exception:
+        if temp is not None:
+            try:
+                os.remove(temp)
+            except OSError:
+                pass
+        for dest_file in copied:
+            try:
+                os.remove(dest_file)
+            except OSError:
+                pass
+        for path in sorted(set(created_dirs), key=len, reverse=True):
+            try:
+                os.rmdir(path)
+            except OSError:
+                pass
+        raise
+    warnings = []
+    for item in items:
+        if item["source"] is None:
+            continue
+        try:
+            shutil.rmtree(item["source"])
+        except OSError as error:
+            warnings.append(f"не удалось удалить старые файлы модели «{item['label']}»: {error}")
+    if progress:
+        progress(total, total)
+    return {
+        "source_root": source_root,
+        "dest_root": dest_root,
+        "items": [{"id": item["id"], "label": item["label"], "dest": item["dest"]} for item in items],
+        "bytes": total,
+        "warnings": warnings,
+    }
 
 
 def is_model_downloaded(model_root, model_id):
