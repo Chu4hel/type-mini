@@ -10,7 +10,8 @@ if not __package__:
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     __package__ = "typemini"
 
-from . import wasapi_audio, win_utils  # noqa: F401
+from .audio import wasapi_audio  # noqa: F401
+from .platform_win import win_utils  # noqa: F401
 from .speech import model_manager, open_asr  # noqa: F401
 from .app_config import (  # noqa: F401
     AUTOSTART_NAME,
@@ -33,7 +34,7 @@ from .core.dialogs import install_dialog_translation as _install_dialog_translat
 from .engine_events_mixin import EngineEventsMixin
 from .engine_worker_mixin import EngineWorkerMixin
 from .history_mixin import HistoryMixin
-from .hotkeys import parse_hotkey  # noqa: F401
+from .platform_win.hotkeys import parse_hotkey  # noqa: F401
 from .lifecycle_mixin import LifecycleMixin
 from .main_window import build_main_window
 from .models_mixin import ModelsMixin
@@ -46,7 +47,7 @@ from .transcription_mixin import TranscriptionMixin
 from .ui_language import LanguageMixin
 from .updates import UpdatesMixin, fetch_latest_update, read_seen_version, write_seen_version  # noqa: F401
 from .vocab_mixin import VocabMixin
-from .win_utils import (  # noqa: F401
+from .platform_win.win_utils import (  # noqa: F401
     MOD_ALT,
     MOD_CONTROL,
     MOD_NOREPEAT,

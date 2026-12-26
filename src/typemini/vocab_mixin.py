@@ -2,7 +2,7 @@
 import tkinter as tk
 from tkinter import messagebox
 
-from . import win_utils
+from .platform_win import win_utils
 from .storage import vocab_store
 
 

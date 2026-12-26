@@ -11,7 +11,8 @@ try:
 except ImportError:  # не Windows — звуковые сигналы просто отключаются
     winsound = None
 
-from . import wasapi_audio, win_utils
+from .audio import wasapi_audio
+from .platform_win import win_utils
 from .storage import history_store as history
 
 
