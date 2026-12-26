@@ -157,8 +157,8 @@ The default dictation hotkey is `Ctrl+Alt+Space`. A single press starts recordin
   - `fix: handle missing model archive`
   - `docs: add English project documentation`
 - Keep user data, downloaded models, and original binaries out of commits.
-- UI strings for both Russian and English live in `src/typemini/i18n.py`; tooltips live in `src/typemini/ui_tooltip.py`.
-- `src/typemini/mini_ui.py` is a thin composition root: `MiniTypeUI` combines small mixin modules by responsibility (settings, models, engine worker/events, transcription, recording, history, calendar, vocabulary, lifecycle, UI language), while helpers live in `app_config`, `app_state`, `main_window`, `settings_store`, `hotkeys`, `dialogs`, `system_info` and `updates`. See the project layout table in [CONTRIBUTING.md](CONTRIBUTING.md).
+- UI strings for both Russian and English live in `src/typemini/core/i18n.py`; tooltips live in `src/typemini/ui/ui_tooltip.py`.
+- `src/typemini/mini_ui.py` is a thin composition root: `MiniTypeUI` combines small mixin modules under `src/typemini/ui/mixins/` by responsibility (settings, models, engine worker/events, transcription, recording, history, calendar, vocabulary, lifecycle, UI language), while helpers live in `core/` (i18n, settings, dialogs, system info), `storage/` (history, vocabulary, calendar), `speech/` (ASR, models, semantic search), `audio/`, `platform_win/` and `ui/`. See the project layout table in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Testing
 
@@ -170,7 +170,7 @@ helpers:
 ```powershell
 pip install -r requirements-dev.txt
 pytest --cov=src/typemini --cov-report=term-missing --cov-fail-under=80 --timeout=120
-node --check src/typemini/engine.cjs
+node --check src/typemini/engine/engine.cjs
 node --test tests/engine.test.cjs
 ```
 
