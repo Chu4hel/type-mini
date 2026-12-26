@@ -2,8 +2,8 @@
 import tkinter as tk
 from tkinter import messagebox
 
-from .platform_win import win_utils
-from .storage import vocab_store
+from ...platform_win import win_utils
+from ...storage import vocab_store
 
 
 class VocabMixin:

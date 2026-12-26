@@ -28,25 +28,25 @@ from .app_config import (  # noqa: F401
     SHELL_VERSION,
     UPDATE_URL,
 )
-from .app_state import init_app_state
-from .calendar_mixin import CalendarMixin
 from .core.dialogs import install_dialog_translation as _install_dialog_translation
-from .engine_events_mixin import EngineEventsMixin
-from .engine_worker_mixin import EngineWorkerMixin
-from .history_mixin import HistoryMixin
-from .platform_win.hotkeys import parse_hotkey  # noqa: F401
-from .lifecycle_mixin import LifecycleMixin
-from .main_window import build_main_window
-from .models_mixin import ModelsMixin
-from .recording_mixin import RecordingMixin
-from .settings_mixin import SettingsMixin
 from .core.settings_store import load_settings, save_settings_file  # noqa: F401
 from .core.system_info import PROCESS_MEMORY_COUNTERS, private_mb  # noqa: F401
-from .text_actions_mixin import TextActionsMixin
-from .transcription_mixin import TranscriptionMixin
-from .ui_language import LanguageMixin
-from .updates import UpdatesMixin, fetch_latest_update, read_seen_version, write_seen_version  # noqa: F401
-from .vocab_mixin import VocabMixin
+from .platform_win.hotkeys import parse_hotkey  # noqa: F401
+from .ui.app_state import init_app_state
+from .ui.main_window import build_main_window
+from .ui.mixins.calendar import CalendarMixin
+from .ui.mixins.engine_events import EngineEventsMixin
+from .ui.mixins.engine_worker import EngineWorkerMixin
+from .ui.mixins.history import HistoryMixin
+from .ui.mixins.language import LanguageMixin
+from .ui.mixins.lifecycle import LifecycleMixin
+from .ui.mixins.models import ModelsMixin
+from .ui.mixins.recording import RecordingMixin
+from .ui.mixins.settings import SettingsMixin
+from .ui.mixins.text_actions import TextActionsMixin
+from .ui.mixins.transcription import TranscriptionMixin
+from .ui.mixins.vocab import VocabMixin
+from .ui.updates import UpdatesMixin, fetch_latest_update, read_seen_version, write_seen_version  # noqa: F401
 from .platform_win.win_utils import (  # noqa: F401
     MOD_ALT,
     MOD_CONTROL,

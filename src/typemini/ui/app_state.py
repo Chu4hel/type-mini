@@ -3,12 +3,12 @@ import os
 import queue
 import threading
 
-from .app_config import DEFAULT_MODEL_ROOT, HOTKEY_SPEC, IDLE_UNLOAD_SEC
-from .core import i18n
-from .core.settings_store import load_settings
-from .speech import open_asr, semantic_search
-from .storage import history_store as history
-from .storage import vocab_store
+from ..app_config import DEFAULT_MODEL_ROOT, HOTKEY_SPEC, IDLE_UNLOAD_SEC
+from ..core import i18n
+from ..core.settings_store import load_settings
+from ..speech import open_asr, semantic_search
+from ..storage import history_store as history
+from ..storage import vocab_store
 
 
 def init_app_state(app, root):

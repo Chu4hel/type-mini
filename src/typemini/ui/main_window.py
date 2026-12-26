@@ -3,8 +3,8 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
-from .platform_win import win_utils
-from .app_config import AUTOSTART_NAME
+from ..app_config import AUTOSTART_NAME
+from ..platform_win import win_utils
 from .ui_tooltip import TOOLTIPS
 
 

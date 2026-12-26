@@ -3,9 +3,9 @@ import json
 import os
 import subprocess
 
-from .app_config import BASE_DIR, CREATE_NO_WINDOW, ENGINE, NODE
-from .speech import model_manager, open_asr
-from .storage import vocab_store
+from ...app_config import BASE_DIR, CREATE_NO_WINDOW, ENGINE, NODE
+from ...speech import model_manager, open_asr
+from ...storage import vocab_store
 
 
 class EngineWorkerMixin:

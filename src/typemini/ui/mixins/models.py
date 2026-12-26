@@ -4,9 +4,9 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
-from .core import i18n
-from .platform_win import win_utils
-from .speech import model_manager, open_asr
+from ...core import i18n
+from ...platform_win import win_utils
+from ...speech import model_manager, open_asr
 
 
 class ModelsMixin:
