@@ -6,8 +6,9 @@ import urllib.error
 import urllib.request
 from tkinter import messagebox
 
-from . import history_store as history
-from . import open_asr, vocab_store
+from .speech import open_asr
+from .storage import history_store as history
+from .storage import vocab_store
 
 
 class TranscriptionMixin:

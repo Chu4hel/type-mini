@@ -10,7 +10,8 @@ if not __package__:
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     __package__ = "typemini"
 
-from . import model_manager, open_asr, wasapi_audio, win_utils  # noqa: F401
+from . import wasapi_audio, win_utils  # noqa: F401
+from .speech import model_manager, open_asr  # noqa: F401
 from .app_config import (  # noqa: F401
     AUTOSTART_NAME,
     BASE_DIR,
@@ -28,7 +29,7 @@ from .app_config import (  # noqa: F401
 )
 from .app_state import init_app_state
 from .calendar_mixin import CalendarMixin
-from .dialogs import install_dialog_translation as _install_dialog_translation
+from .core.dialogs import install_dialog_translation as _install_dialog_translation
 from .engine_events_mixin import EngineEventsMixin
 from .engine_worker_mixin import EngineWorkerMixin
 from .history_mixin import HistoryMixin
@@ -38,8 +39,8 @@ from .main_window import build_main_window
 from .models_mixin import ModelsMixin
 from .recording_mixin import RecordingMixin
 from .settings_mixin import SettingsMixin
-from .settings_store import load_settings, save_settings_file  # noqa: F401
-from .system_info import PROCESS_MEMORY_COUNTERS, private_mb  # noqa: F401
+from .core.settings_store import load_settings, save_settings_file  # noqa: F401
+from .core.system_info import PROCESS_MEMORY_COUNTERS, private_mb  # noqa: F401
 from .text_actions_mixin import TextActionsMixin
 from .transcription_mixin import TranscriptionMixin
 from .ui_language import LanguageMixin

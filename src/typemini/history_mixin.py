@@ -2,8 +2,8 @@
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
-from . import history_store as history
 from . import win_utils
+from .storage import history_store as history
 
 
 class HistoryMixin:

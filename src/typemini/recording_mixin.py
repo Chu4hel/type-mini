@@ -11,8 +11,8 @@ try:
 except ImportError:  # не Windows — звуковые сигналы просто отключаются
     winsound = None
 
-from . import history_store as history
 from . import wasapi_audio, win_utils
+from .storage import history_store as history
 
 
 class RecordingMixin:

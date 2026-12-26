@@ -5,10 +5,12 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
-from . import i18n, model_manager, open_asr, wasapi_audio, win_utils
+from . import wasapi_audio, win_utils
 from .app_config import AUTOSTART_NAME, BASE_DIR, IDLE_UNLOAD_SEC
+from .core import i18n
+from .core.settings_store import save_settings_file
 from .hotkeys import parse_hotkey
-from .settings_store import save_settings_file
+from .speech import model_manager, open_asr
 
 
 class SettingsMixin:

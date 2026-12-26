@@ -1,5 +1,6 @@
 # Языковые настройки интерфейса, перевод виджетов и всплывающие подсказки.
-from . import i18n, win_utils
+from . import win_utils
+from .core import i18n
 from .ui_tooltip import TOOLTIPS, ToolTip
 
 

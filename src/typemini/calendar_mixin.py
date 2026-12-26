@@ -2,7 +2,8 @@
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
-from . import calendar_store, win_utils
+from . import win_utils
+from .storage import calendar_store
 
 
 class CalendarMixin:

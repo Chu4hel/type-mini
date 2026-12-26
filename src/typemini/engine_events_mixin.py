@@ -1,7 +1,7 @@
 # Обработка событий фонового воркера: результаты распознавания, LLM, движка и прогресс загрузок.
 from tkinter import messagebox
 
-from . import model_manager, open_asr
+from .speech import model_manager, open_asr
 
 
 class EngineEventsMixin:

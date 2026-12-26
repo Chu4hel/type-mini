@@ -1,23 +1,6 @@
-# Сохранение и загрузка локальных настроек TypeMini (settings.json).
-import json
-import os
+"""Совместимость: модуль перенесён в typemini.core.settings_store."""
+import sys
 
-from .app_config import SETTINGS_DIR, SETTINGS_FILE
+from .core import settings_store as _impl
 
-
-def load_settings():
-    try:
-        with open(SETTINGS_FILE, "r", encoding="utf-8") as file:
-            data = json.load(file)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def save_settings_file(data):
-    try:
-        os.makedirs(SETTINGS_DIR, exist_ok=True)
-        with open(SETTINGS_FILE, "w", encoding="utf-8") as file:
-            json.dump(data, file, ensure_ascii=False, indent=2)
-    except OSError:
-        pass
+sys.modules[__name__] = _impl

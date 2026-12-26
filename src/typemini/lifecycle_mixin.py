@@ -3,8 +3,8 @@ import os
 import queue
 from tkinter import messagebox
 
-from . import open_asr
-from .system_info import private_mb
+from .core.system_info import private_mb
+from .speech import open_asr
 
 
 class LifecycleMixin:
