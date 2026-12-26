@@ -1,7 +1,7 @@
 # Всплывающие подсказки для Tkinter-виджетов.
 import tkinter as tk
 
-import i18n
+from . import i18n
 
 
 class ToolTip:

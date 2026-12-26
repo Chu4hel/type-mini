@@ -32,23 +32,24 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install -r requirements-dev.txt
+          pip install --no-deps -e .
 
       - name: Python syntax check
-        run: python -m compileall -q .
+        run: python -m compileall -q src tests
 
       - name: Python import check
         run: |
-          python -c "import i18n, history_store, model_manager, open_asr, ui_tooltip, vocab_store, semantic_search, calendar_store, wasapi_audio, win_utils; print('imports ok')"
+          python -c "from typemini import i18n, history_store, model_manager, open_asr, ui_tooltip, vocab_store, semantic_search, calendar_store, wasapi_audio, win_utils; print('imports ok')"
 
       - name: English localization smoke check
         run: |
-          python -c "import i18n; i18n.set_language('en'); assert i18n.tr('Распознать WAV…') == 'Transcribe WAV…'; print('i18n ok')"
+          python -c "from typemini import i18n; i18n.set_language('en'); assert i18n.tr('Распознать WAV…') == 'Transcribe WAV…'; print('i18n ok')"
 
       - name: Python tests with coverage
-        run: pytest --cov=. --cov-report=term-missing --cov-fail-under=80 --timeout=120
+        run: pytest --cov=src/typemini --cov-report=term-missing --cov-fail-under=80 --timeout=120
 
       - name: Node sidecar syntax check
-        run: node --check engine.cjs
+        run: node --check src/typemini/engine.cjs
 
       - name: Node sidecar tests
         run: node --test tests/engine.test.cjs

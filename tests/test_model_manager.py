@@ -4,7 +4,7 @@ import threading
 
 import pytest
 
-import model_manager
+from typemini import model_manager
 from conftest import sparse_file
 
 

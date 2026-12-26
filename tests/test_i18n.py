@@ -1,4 +1,4 @@
-import i18n
+from typemini import i18n
 
 
 def test_default_language_is_russian():
@@ -38,7 +38,7 @@ def test_translations_and_phrases_are_non_empty():
 
 
 def test_tooltip_texts_are_translated_in_english():
-    from ui_tooltip import TOOLTIPS
+    from typemini.ui_tooltip import TOOLTIPS
 
     i18n.set_language("en")
     missing = [text for text in TOOLTIPS.values() if i18n.tr(text) == text]

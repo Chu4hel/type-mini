@@ -35,57 +35,67 @@ cd type-mini
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+pip install --no-deps -e .
 ```
 
 If Type is not installed in a standard location, set `GIGATYPE_ADDON` before running the shell:
 
 ```powershell
 $env:GIGATYPE_ADDON = "C:\Program Files\Type\resources\bin\gigatype_runtime.node"
-python mini_ui.py
+python -m typemini
 ```
 
-Run from source for development:
+Run from source for development (editable install from the previous step):
 
 ```powershell
-python D:\Projects\type-mini\mini_ui.py
+python -m typemini
+```
+
+Without installation, run the module from the source tree:
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m typemini
 ```
 
 ## Project layout
 
-| File | Purpose |
+| Path | Purpose |
 |---|---|
-| `mini_ui.py` | Main Tkinter UI and application logic |
-| `engine.cjs` | Node sidecar around `gigatype_runtime.node` |
-| `i18n.py` | Russian/English UI string translations |
-| `ui_tooltip.py` | Tooltip texts and tooltip widget |
-| `win_utils.py` | Win32 helpers: microphone, hotkey hook, tray, autostart |
-| `wasapi_audio.py` | System audio (WASAPI loopback) capture and mixing |
-| `model_manager.py` | Model layout, auto-download, checksum verification |
-| `open_asr.py` | Open GigaAM v4 ONNX provider: Hugging Face download, features, decoding |
-| `history_store.py` | History, notes, audio file helpers |
-| `semantic_search.py` | Local semantic search on MiniLM embeddings |
-| `calendar_store.py` | Local `.ics` calendar parser |
-| `vocab_store.py` | Custom words and replacements |
+| `src/typemini/__main__.py` | Entry point for `python -m typemini` |
+| `src/typemini/mini_ui.py` | Main Tkinter UI and application logic |
+| `src/typemini/engine.cjs` | Node sidecar around `gigatype_runtime.node` |
+| `src/typemini/i18n.py` | Russian/English UI string translations |
+| `src/typemini/ui_tooltip.py` | Tooltip texts and tooltip widget |
+| `src/typemini/win_utils.py` | Win32 helpers: microphone, hotkey hook, tray, autostart |
+| `src/typemini/wasapi_audio.py` | System audio (WASAPI loopback) capture and mixing |
+| `src/typemini/model_manager.py` | Model layout, auto-download, checksum verification, transfer to another folder |
+| `src/typemini/open_asr.py` | Open GigaAM v4 ONNX provider: Hugging Face download, features, decoding |
+| `src/typemini/history_store.py` | History, notes, audio file helpers |
+| `src/typemini/semantic_search.py` | Local semantic search on MiniLM embeddings |
+| `src/typemini/calendar_store.py` | Local `.ics` calendar parser |
+| `src/typemini/vocab_store.py` | Custom words and replacements |
 | `tests/` | Automated tests (`pytest` + `.coveragerc`, Node `engine.test.cjs`) |
+| `pyproject.toml` | Package metadata, `typemini` console script and `src` layout discovery |
 
 ## Checks before submitting a pull request
 
 Run these locally:
 
 ```powershell
-python -m compileall -q .
-pytest --cov=. --cov-report=term-missing --cov-fail-under=80 --timeout=120
-node --check engine.cjs
+python -m compileall -q src tests
+pytest --cov=src/typemini --cov-report=term-missing --cov-fail-under=80 --timeout=120
+node --check src/typemini/engine.cjs
 node --test tests/engine.test.cjs
 ```
 
-Install test dependencies first with `pip install -r requirements-dev.txt`.
+Install test dependencies first with `pip install -r requirements-dev.txt` and install the package itself with `pip install --no-deps -e .`.
 If Node.js is not installed, skip the Node checks and mention it in the PR.
 
 Also verify:
 
-- [ ] UI strings changed in both Russian and English in `i18n.py` where applicable
-- [ ] New tooltips are added in `ui_tooltip.py`
+- [ ] UI strings changed in both Russian and English in `src/typemini/i18n.py` where applicable
+- [ ] New tooltips are added in `src/typemini/ui_tooltip.py`
 - [ ] No original Type binaries, model weights, API keys, user history, settings, or audio are committed
 - [ ] Existing functionality still works on the secondary monitor if available
 - [ ] Tests/checks above pass

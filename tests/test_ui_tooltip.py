@@ -2,8 +2,8 @@ import tkinter as tk
 
 import pytest
 
-import i18n
-from ui_tooltip import ToolTip, TOOLTIPS
+from typemini import i18n
+from typemini.ui_tooltip import ToolTip, TOOLTIPS
 
 
 @pytest.fixture

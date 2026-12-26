@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
-const engine = require('../engine.cjs');
+const engine = require('../src/typemini/engine.cjs');
 
 function writeWav(filePath, samples, options = {}) {
   const rate = options.rate || 16000;

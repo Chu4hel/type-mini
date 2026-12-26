@@ -6,6 +6,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+### Changed
+
+- Repository layout: application code moved into the `src/typemini` package (`engine.cjs` included), tests stay in `tests/`, and `pyproject.toml` adds the `typemini` console script and `python -m typemini` entry point
+
 ### Added
 
 - Open speech recognition provider: GigaAM v4 e2e RNN-T ONNX model (MIT) downloaded from Hugging Face (`ai-sage/GigaEdge-Models`) with resume and SHA-256 verification, running on `onnxruntime` without the Type application

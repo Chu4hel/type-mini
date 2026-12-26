@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "typemini"
+version = "0.4.0"
+description = "Lightweight Tkinter shell for local dictation and meeting notes around GigaAM v4 and GigaType/GigaEdit"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.26",
+    "onnxruntime>=1.17",
+    "tokenizers>=0.15",
+]
+
+[project.scripts]
+typemini = "typemini.mini_ui:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+typemini = ["engine.cjs"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

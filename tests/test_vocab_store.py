@@ -1,7 +1,7 @@
 import json
 import os
 
-import vocab_store
+from typemini import vocab_store
 
 
 def test_load_vocab_defaults_and_roundtrip():

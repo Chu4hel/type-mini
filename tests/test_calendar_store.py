@@ -2,7 +2,7 @@ import datetime as dt
 
 import pytest
 
-import calendar_store
+from typemini import calendar_store
 
 
 ICS = """BEGIN:VCALENDAR

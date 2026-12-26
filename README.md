@@ -110,8 +110,24 @@ The optional open-mode LLM post-processing expects an OpenAI-compatible
 
 ## Running
 
+Install the package once in editable mode (this also adds the `typemini` console command), then start it:
+
 ```powershell
-python mini_ui.py
+pip install -e .
+typemini
+```
+
+Alternatively run the package as a module without the console script:
+
+```powershell
+python -m typemini
+```
+
+Or run directly from the source tree without installation:
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m typemini
 ```
 
 On first launch, choose the recognition engine: the installed Type engine (if
@@ -152,7 +168,8 @@ helpers:
 
 ```powershell
 pip install -r requirements-dev.txt
-pytest --cov=. --cov-report=term-missing --cov-fail-under=80 --timeout=120
+pytest --cov=src/typemini --cov-report=term-missing --cov-fail-under=80 --timeout=120
+node --check src/typemini/engine.cjs
 node --test tests/engine.test.cjs
 ```
 

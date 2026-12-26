@@ -24,11 +24,12 @@ try:
 except ImportError:  # не Windows — звуковые сигналы просто отключаются
     winsound = None
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-if BASE_DIR not in sys.path:
-    sys.path.insert(0, BASE_DIR)
+if not __package__:
+    # Прямой запуск файла (например, из автозапуска Windows): делаем пакет импортируемым.
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    __package__ = "typemini"
 
-from win_utils import (
+from .win_utils import (
     GlobalHotkey,
     GlobalKeyHook,
     MicRecorder,
@@ -45,16 +46,17 @@ from win_utils import (
     MOD_SHIFT,
     MOD_WIN,
 )
-import history_store as history
-import model_manager
-import open_asr
-import wasapi_audio
-import calendar_store
-import semantic_search
-import vocab_store
-import i18n
-from ui_tooltip import ToolTip, TOOLTIPS
+from . import history_store as history
+from . import model_manager
+from . import open_asr
+from . import wasapi_audio
+from . import calendar_store
+from . import semantic_search
+from . import vocab_store
+from . import i18n
+from .ui_tooltip import ToolTip, TOOLTIPS
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ENGINE = os.path.join(BASE_DIR, "engine.cjs")
 NODE = os.environ.get("NODE_EXE", "node")
 CREATE_NO_WINDOW = 0x08000000
@@ -2678,7 +2680,12 @@ class MiniTypeUI:
             self.exit_app()
 
 
-if __name__ == "__main__":
+def main():
+    """Запускает Tkinter-оболочку TypeMini."""
     application = tk.Tk()
     MiniTypeUI(application)
     application.mainloop()
+
+
+if __name__ == "__main__":
+    main()

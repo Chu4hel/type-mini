@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-import semantic_search
+from typemini import semantic_search
 
 
 class _FakeEncoding:

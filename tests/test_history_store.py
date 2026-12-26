@@ -2,7 +2,7 @@ import json
 import os
 import wave
 
-import history_store
+from typemini import history_store
 
 
 def test_add_and_load_history_sorted_and_limited():

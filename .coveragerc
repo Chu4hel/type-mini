@@ -1,7 +1,6 @@
 [run]
-source = .
+source = src/typemini
 omit =
-    tests/*
     */__pycache__/*
 
 [report]

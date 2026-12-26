@@ -14,8 +14,9 @@ from types import SimpleNamespace
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
 # Сохраняем доступ к user site-packages (туда ставится onnxruntime) до подмены APPDATA.
 _USER_SITE = site.getusersitepackages()
@@ -50,11 +51,11 @@ def isolated_state():
     app_dir = os.path.join(BASE_TMP, "TypeMini")
     if os.path.isdir(app_dir):
         shutil.rmtree(app_dir, ignore_errors=True)
-    import i18n
+    from typemini import i18n
 
     i18n.set_language("ru")
     yield
-    import open_asr
+    from typemini import open_asr
 
     open_asr.unload()
 
@@ -207,7 +208,7 @@ def app_factory(monkeypatch, tk_session):
     """
     import tkinter as tk
 
-    import mini_ui
+    from typemini import mini_ui
 
     monkeypatch.setattr(mini_ui, "TrayIcon", _FakeEventThread)
     monkeypatch.setattr(mini_ui, "GlobalHotkey", _FakeEventThread)

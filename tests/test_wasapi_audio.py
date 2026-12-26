@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-import wasapi_audio
+from typemini import wasapi_audio
 
 
 def test_guid_from_str_fields():

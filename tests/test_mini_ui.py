@@ -10,11 +10,11 @@ from types import SimpleNamespace
 
 import pytest
 
-import history_store
-import i18n
-import mini_ui
-import open_asr
-import vocab_store
+from typemini import history_store
+from typemini import i18n
+from typemini import mini_ui
+from typemini import open_asr
+from typemini import vocab_store
 
 
 BASE = {"asr_provider": "type", "auto_paste": False, "ui_language": "ru"}

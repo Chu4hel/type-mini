@@ -5,7 +5,7 @@ import wave
 import numpy as np
 import pytest
 
-import open_asr
+from typemini import open_asr
 from conftest import make_fake_onnxruntime
 
 

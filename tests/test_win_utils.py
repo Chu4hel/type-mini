@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import win_utils
+from typemini import win_utils
 
 
 class FakeWinmm:
