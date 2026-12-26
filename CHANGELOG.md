@@ -14,6 +14,7 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - Open model row in the models dialog, auto-download and idle unload for the open provider
 - Automated test suite: `pytest` with an 80% coverage gate across Python modules (isolated `APPDATA`, local HTTP test servers, mocked ONNX/OS parts), UI tests for the Tkinter shell, and Node built-in tests for `engine.cjs` helpers
 - English interface localization and language selector
+- “Move models…” action: moves downloaded GigaEdit and open GigaAM-v4 models to a new folder (with progress, size verification, rollback on error and removal of the old files) and switches the model folder to it in one step
 - Issue templates, pull request template, contributing guide, security policy, and code of conduct
 
 ### Fixed

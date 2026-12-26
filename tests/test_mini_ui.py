@@ -975,6 +975,110 @@ def test_pick_model_folder(app_factory, monkeypatch, tmp_path):
     assert any("layout fail" in message[2] for message in messages)
 
 
+def test_move_models_to_new_folder(app_factory, root_update, monkeypatch, tmp_path):
+    old_root = tmp_path / "old-models"
+    old_model_dir = old_root / "giga600m_v1.020_qat"
+    os.makedirs(old_model_dir)
+    (old_model_dir / "model.tar").write_bytes(b"weights")
+    open_dir = tmp_path / "open-gigaam"
+    os.makedirs(open_dir / "model")
+    (open_dir / "model" / "config.yaml").write_bytes(b"cfg")
+    new_root = tmp_path / "new-models"
+    app, root, messages = app_factory(_settings(model_root=str(old_root), open_model_dir=str(open_dir)))
+    app.open_models_dialog()
+    root.update()
+    assert str(old_root) in app.model_folder_label.cget("text")
+    monkeypatch.setattr(mini_ui.filedialog, "askdirectory", lambda **kwargs: str(new_root))
+    app.move_models_to_new_folder()
+    assert root_update(root, lambda: not app._moving_models and "Модели перенесены" in app.status.cget("text"))
+    assert app.model_root == str(new_root)
+    assert app.model_var.get() == str(new_root)
+    assert app.open_model_dir == str(new_root / "gigaam-v4")
+    saved = json.load(open(mini_ui.SETTINGS_FILE, encoding="utf-8"))
+    assert saved["model_root"] == str(new_root)
+    assert saved["open_model_dir"] == str(new_root / "gigaam-v4")
+    assert (new_root / "giga600m_v1.020_qat" / "model.tar").read_bytes() == b"weights"
+    assert (new_root / "gigaam-v4" / "model" / "config.yaml").read_bytes() == b"cfg"
+    assert not old_model_dir.exists()
+    assert not open_dir.exists()
+    assert ("Модели перенесены в " + str(new_root)) in app.status.cget("text")
+    assert str(new_root) in app.model_folder_label.cget("text")
+    assert any(kind == "yesno" for kind, _title, _message in messages)
+    app.close_models_dialog()
+    assert app.model_folder_label is None
+
+
+def test_move_models_to_new_folder_validation(app_factory, monkeypatch, tmp_path):
+    old_root = tmp_path / "old-models"
+    app, root, messages = app_factory(_settings(model_root=str(old_root)))
+    asks = []
+    monkeypatch.setattr(
+        mini_ui.filedialog, "askdirectory", lambda **kwargs: asks.append(1) or str(tmp_path / "new-first")
+    )
+    app.move_models_to_new_folder()
+    assert any("нет скачанных моделей" in message[2] for message in messages)
+    assert asks == []
+
+    os.makedirs(old_root / "giga600m_v1.020_qat")
+    (old_root / "giga600m_v1.020_qat" / "model.tar").write_bytes(b"w")
+    monkeypatch.setattr(mini_ui.filedialog, "askdirectory", lambda **kwargs: str(old_root))
+    app.move_models_to_new_folder()
+    assert any("та же папка" in message[2] for message in messages)
+
+    monkeypatch.setattr(mini_ui.filedialog, "askdirectory", lambda **kwargs: str(old_root / "nested"))
+    app.move_models_to_new_folder()
+    assert any("внутри текущей" in message[2] for message in messages)
+
+    new_root = tmp_path / "new"
+    conflict_dir = new_root / "giga600m_v1.020_qat"
+    os.makedirs(conflict_dir)
+    (conflict_dir / "model.tar").write_bytes(b"other")
+    monkeypatch.setattr(mini_ui.filedialog, "askdirectory", lambda **kwargs: str(new_root))
+    app.move_models_to_new_folder()
+    assert any("уже есть модели" in message[2] for message in messages)
+    assert app.model_root == str(old_root)
+
+    monkeypatch.setattr(mini_ui.messagebox, "askyesno", lambda title, message, **kw: False)
+    new_root2 = tmp_path / "new2"
+    monkeypatch.setattr(mini_ui.filedialog, "askdirectory", lambda **kwargs: str(new_root2))
+    app.move_models_to_new_folder()
+    assert app.model_root == str(old_root)
+    assert not new_root2.exists()
+
+
+def test_move_models_guards_and_error_event(app_factory, root_update, monkeypatch, tmp_path):
+    old_root = tmp_path / "old-models"
+    os.makedirs(old_root / "giga600m_v1.020_qat")
+    (old_root / "giga600m_v1.020_qat" / "model.tar").write_bytes(b"w")
+    new_root = tmp_path / "new"
+    app, root, messages = app_factory(_settings(model_root=str(old_root)))
+    monkeypatch.setattr(mini_ui.filedialog, "askdirectory", lambda **kwargs: str(new_root))
+
+    app._model_downloading.add("giga600m")
+    app.move_models_to_new_folder()
+    assert any("Дождитесь окончания" in message[2] for message in messages)
+    app._model_downloading.discard("giga600m")
+
+    app.recording = True
+    app.move_models_to_new_folder()
+    assert any("Остановите запись" in message[2] for message in messages)
+    app.recording = False
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(mini_ui.model_manager, "move_models", broken)
+    app.move_models_to_new_folder()
+    assert root_update(root, lambda: not app._moving_models and "Ошибка переноса" in app.status.cget("text"))
+    assert any("disk full" in message[2] for message in messages)
+    assert app.model_root == str(old_root)
+
+    app._handle_move_event(("move_progress", 1, 4))
+    assert "25%" in app.status.cget("text")
+    app._handle_move_event(("move_progress", 1, 0))
+    assert "100%" in app.status.cget("text")
+
+
 def test_apply_idle_timeout(app_factory):
     app, root, messages = app_factory(_settings())
     app.idle_var.set("30")

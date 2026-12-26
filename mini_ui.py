@@ -275,9 +275,12 @@ class MiniTypeUI:
         self._mic_recorder = None
         self._sys_recorder = None
         self.model_dialog = None
+        self.model_folder_label = None
         self.model_status_vars = {}
         self._model_buttons = {}
         self._model_downloading = set()
+        self._moving_models = False
+        self._move_buttons = []
         self.calendar_ics = str(self.settings.get("calendar_ics") or "")
         self.calendar_window = None
         self.calendar_entries = []
@@ -336,6 +339,9 @@ class MiniTypeUI:
         self.model_var = tk.StringVar(value=self.model_root)
         tk.Entry(settings_frame, textvariable=self.model_var).grid(row=0, column=1, sticky="ew", padx=4)
         tk.Button(settings_frame, text="Выбрать…", command=self.pick_model_folder).grid(row=0, column=2)
+        self.btn_move_models = tk.Button(settings_frame, text="Перенести модели…", command=self.move_models_to_new_folder)
+        self.btn_move_models.grid(row=0, column=3, padx=(4, 0))
+        self._move_buttons.append(self.btn_move_models)
 
         tk.Label(settings_frame, text="Микрофон:").grid(row=1, column=0, sticky="w", pady=2)
         self.mic_var = tk.StringVar()
@@ -824,6 +830,128 @@ class MiniTypeUI:
             self.refresh_models_dialog()
         self.status.config(text="Папка модели изменена — движок загрузит её при следующем запуске")
 
+    def _set_move_buttons_state(self, state):
+        alive = []
+        for button in self._move_buttons:
+            try:
+                if button.winfo_exists():
+                    button.config(state=state)
+                    alive.append(button)
+            except Exception:
+                pass
+        self._move_buttons = alive
+
+    def move_models_to_new_folder(self):
+        """Переносит скачанные модели в новую папку и переключает на неё настройку."""
+        if self._moving_models:
+            return
+        if self._model_downloading:
+            messagebox.showwarning("Перенос моделей", "Дождитесь окончания загрузки моделей.")
+            return
+        if self.recording or self.meeting_recording:
+            messagebox.showwarning("Перенос моделей", "Остановите запись перед переносом моделей.")
+            return
+        llm_ids = model_manager.available_model_ids(self.model_root)
+        open_source = self.open_model_dir
+        open_present = open_asr.existing_bytes(open_source) > 0
+        if not llm_ids and not open_present:
+            messagebox.showinfo(
+                "Перенос моделей",
+                "В текущей папке нет скачанных моделей — выберите другую папку кнопкой «Выбрать…».",
+            )
+            return
+        old_root = os.path.abspath(self.model_root)
+        parent = os.path.dirname(old_root)
+        initial = parent if os.path.isdir(parent) else os.path.expanduser("~")
+        path = filedialog.askdirectory(title="Выберите новую папку для моделей", initialdir=initial)
+        if not path:
+            return
+        new_root = os.path.abspath(path)
+        if os.path.normcase(new_root) == os.path.normcase(old_root):
+            messagebox.showinfo("Перенос моделей", "Выбрана та же папка — модели остаются на месте.")
+            return
+        if model_manager.is_subpath(new_root, old_root):
+            messagebox.showwarning("Перенос моделей", "Новую папку нельзя выбрать внутри текущей папки моделей.")
+            return
+        new_open_dir = os.path.join(new_root, open_asr.MODEL_SPEC["directory"])
+        extra = []
+        if open_present:
+            extra.append({
+                "id": open_asr.MODEL_ID,
+                "label": open_asr.MODEL_SPEC["label"],
+                "source": open_source,
+                "dest": new_open_dir,
+            })
+        try:
+            conflicts = model_manager.move_conflicts(self.model_root, new_root, extra)
+        except ValueError as error:
+            messagebox.showwarning("Перенос моделей", str(error))
+            return
+        if conflicts:
+            messagebox.showwarning(
+                "Перенос моделей",
+                "В выбранной папке уже есть модели: " + ", ".join(conflicts) + ". Выберите другую папку.",
+            )
+            return
+        names = [model_manager.MODELS[model_id]["label"] for model_id in llm_ids]
+        if open_present:
+            names.append(open_asr.MODEL_SPEC["label"])
+        if not messagebox.askyesno(
+            "Перенос моделей",
+            f"Перенести модели ({', '.join(names)}) из\n{old_root}\nв\n{new_root}?\n\n"
+            "Файлы будут скопированы, проверены и удалены из старой папки. Папка моделей изменится на новую.",
+        ):
+            return
+        if self.proc:
+            self.stop_engine()
+        self._moving_models = True
+        self._set_move_buttons_state("disabled")
+        self.status.config(text="Переношу модели… 0%")
+        source_root = self.model_root
+
+        def worker():
+            try:
+                def progress(done, total):
+                    self.events.put(("move_progress", done, total))
+                result = model_manager.move_models(source_root, new_root, extra=extra, progress=progress)
+                self.events.put(("move_done", True, "", result))
+            except Exception as error:
+                self.events.put(("move_done", False, str(error), None))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _handle_move_event(self, event):
+        kind = event[0]
+        if kind == "move_progress":
+            _, done, total = event
+            percent = int(done * 100 / total) if total else 100
+            self.status.config(text=f"Переношу модели… {percent}%")
+            return
+        _, ok, error, result = event
+        self._moving_models = False
+        self._set_move_buttons_state("normal")
+        if not ok:
+            self.status.config(text=f"Ошибка переноса моделей: {error}")
+            messagebox.showerror("Перенос моделей", str(error))
+            return
+        new_root = result["dest_root"]
+        self.model_root = new_root
+        self.model_var.set(new_root)
+        for item in result.get("items", []):
+            if item.get("id") == open_asr.MODEL_ID:
+                self.open_model_dir = item["dest"]
+        self.save_settings()
+        try:
+            model_manager.ensure_layout(new_root)
+        except Exception as layout_error:
+            messagebox.showerror("Папка модели", str(layout_error))
+        if self.model_dialog is not None and self.model_dialog.winfo_exists():
+            self.refresh_models_dialog()
+        self.status.config(text=f"Модели перенесены в {new_root} ({result.get('bytes', 0) // 1048576} МБ)")
+        warnings = result.get("warnings") or []
+        if warnings:
+            messagebox.showwarning("Перенос моделей", "\n".join(warnings))
+
     def open_models_dialog(self):
         if self.model_dialog is not None and self.model_dialog.winfo_exists():
             self.model_dialog.lift()
@@ -839,7 +967,8 @@ class MiniTypeUI:
         width, height = 660, 370
         window.geometry(f"{width}x{height}+{ax + max(0, (aw - width) // 2)}+{ay + max(0, (ah - height) // 2)}")
         window.protocol("WM_DELETE_WINDOW", self.close_models_dialog)
-        tk.Label(window, text="Папка моделей: " + self.model_root, anchor="w").pack(fill="x", padx=10, pady=(8, 4))
+        self.model_folder_label = tk.Label(window, text="Папка моделей: " + self.model_root, anchor="w")
+        self.model_folder_label.pack(fill="x", padx=10, pady=(8, 4))
         tk.Label(
             window,
             text="ASR-модель GigaAM встроена в Type; для открытого режима GigaAM-v4 (MIT) скачивается с Hugging Face. LLM GigaEdit — в папку моделей.",
@@ -862,6 +991,9 @@ class MiniTypeUI:
         bottom = tk.Frame(window)
         bottom.pack(fill="x", padx=10, pady=8)
         tk.Button(bottom, text="Скачать giga600m (лёгкую)", command=lambda: self.start_model_download("giga600m")).pack(side="left")
+        move_button = tk.Button(bottom, text="Перенести модели…", command=self.move_models_to_new_folder)
+        move_button.pack(side="left", padx=6)
+        self._move_buttons.append(move_button)
         tk.Button(bottom, text="Закрыть", command=self.close_models_dialog).pack(side="right")
         self.translate_widget_tree(window)
         self.apply_tooltips(window)
@@ -874,10 +1006,13 @@ class MiniTypeUI:
             except Exception:
                 pass
         self.model_dialog = None
+        self.model_folder_label = None
 
     def refresh_models_dialog(self):
         if self.model_dialog is None or not self.model_dialog.winfo_exists():
             return
+        if self.model_folder_label is not None and self.model_folder_label.winfo_exists():
+            self.model_folder_label.config(text=i18n.tr("Папка моделей: ") + self.model_root)
         for model_id in self._all_model_ids():
             var = self.model_status_vars.get(model_id)
             button = self._model_buttons.get(model_id)
@@ -2467,6 +2602,8 @@ class MiniTypeUI:
                     return
             elif isinstance(event, tuple) and event[0] in ("model_progress", "model_done"):
                 self._handle_model_event(event)
+            elif isinstance(event, tuple) and event[0] in ("move_progress", "move_done"):
+                self._handle_move_event(event)
             elif isinstance(event, tuple) and event[0] == "transcribe_done":
                 self._handle_transcribe_done(event)
             elif isinstance(event, tuple) and event[0] == "llm_done":
