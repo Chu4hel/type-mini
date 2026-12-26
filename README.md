@@ -157,7 +157,8 @@ The default dictation hotkey is `Ctrl+Alt+Space`. A single press starts recordin
   - `fix: handle missing model archive`
   - `docs: add English project documentation`
 - Keep user data, downloaded models, and original binaries out of commits.
-- UI strings for both Russian and English live in `i18n.py`; tooltips live in `ui_tooltip.py`.
+- UI strings for both Russian and English live in `src/typemini/i18n.py`; tooltips live in `src/typemini/ui_tooltip.py`.
+- `src/typemini/mini_ui.py` is a thin composition root: `MiniTypeUI` combines small mixin modules by responsibility (settings, models, engine worker/events, transcription, recording, history, calendar, vocabulary, lifecycle, UI language), while helpers live in `app_config`, `app_state`, `main_window`, `settings_store`, `hotkeys`, `dialogs`, `system_info` and `updates`. See the project layout table in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Testing
 

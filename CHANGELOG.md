@@ -9,6 +9,7 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 ### Changed
 
 - Repository layout: application code moved into the `src/typemini` package (`engine.cjs` included), tests stay in `tests/`, and `pyproject.toml` adds the `typemini` console script and `python -m typemini` entry point
+- `MiniTypeUI` god object split into cohesive mixin modules (settings, models, engine worker/events, transcription, recording, text actions, history, calendar, vocabulary, lifecycle, UI language) with a thin composition root in `mini_ui.py`; helper logic extracted into `app_config`, `app_state`, `main_window`, `settings_store`, `hotkeys`, `dialogs`, `system_info` and `updates` modules
 
 ### Added
 

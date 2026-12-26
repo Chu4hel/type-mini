@@ -63,7 +63,27 @@ python -m typemini
 | Path | Purpose |
 |---|---|
 | `src/typemini/__main__.py` | Entry point for `python -m typemini` |
-| `src/typemini/mini_ui.py` | Main Tkinter UI and application logic |
+| `src/typemini/mini_ui.py` | Composition root: `MiniTypeUI` (feature mixins) and `main()` |
+| `src/typemini/app_config.py` | Paths, environment defaults and application constants |
+| `src/typemini/app_state.py` | Initial application state loaded from settings |
+| `src/typemini/main_window.py` | Main window widget construction and startup |
+| `src/typemini/settings_mixin.py` | Settings actions, devices, hotkey, autostart, engine selection |
+| `src/typemini/models_mixin.py` | Models dialog, downloads, model folder change and transfer |
+| `src/typemini/engine_worker_mixin.py` | Background worker and engine process lifecycle |
+| `src/typemini/engine_events_mixin.py` | Worker event handlers (transcription, LLM, engine, downloads) |
+| `src/typemini/transcription_mixin.py` | Recognition dispatch, cloud API, OpenAI-compatible LLM post-processing |
+| `src/typemini/recording_mixin.py` | Audio capture, recording and meeting modes, paste queue |
+| `src/typemini/text_actions_mixin.py` | WAV selection, clipboard copy, text export, audio cleanup |
+| `src/typemini/history_mixin.py` | History window and history operations |
+| `src/typemini/calendar_mixin.py` | Local `.ics` calendar window and meeting start |
+| `src/typemini/vocab_mixin.py` | Custom dictionary and replacements window |
+| `src/typemini/lifecycle_mixin.py` | Event loop dispatch, tray, exit, memory indicator |
+| `src/typemini/ui_language.py` | UI language switching, widget translation, tooltips |
+| `src/typemini/updates.py` | Update check and seen-version tracking |
+| `src/typemini/settings_store.py` | `settings.json` load/save helpers |
+| `src/typemini/hotkeys.py` | Hotkey string parser |
+| `src/typemini/dialogs.py` | Localized Tk dialog wrappers |
+| `src/typemini/system_info.py` | Process private-memory helper |
 | `src/typemini/engine.cjs` | Node sidecar around `gigatype_runtime.node` |
 | `src/typemini/i18n.py` | Russian/English UI string translations |
 | `src/typemini/ui_tooltip.py` | Tooltip texts and tooltip widget |
