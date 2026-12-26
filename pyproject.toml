@@ -22,7 +22,7 @@ typemini = "typemini.mini_ui:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-typemini = ["engine.cjs"]
+typemini = ["engine/engine.cjs"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

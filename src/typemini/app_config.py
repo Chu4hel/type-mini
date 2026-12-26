@@ -2,7 +2,7 @@
 import os
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-ENGINE = os.path.join(BASE_DIR, "engine.cjs")
+ENGINE = os.path.join(BASE_DIR, "engine", "engine.cjs")
 NODE = os.environ.get("NODE_EXE", "node")
 CREATE_NO_WINDOW = 0x08000000
 SHELL_VERSION = "0.4.0"

@@ -49,7 +49,7 @@ jobs:
         run: pytest --cov=src/typemini --cov-report=term-missing --cov-fail-under=80 --timeout=120
 
       - name: Node sidecar syntax check
-        run: node --check src/typemini/engine.cjs
+        run: node --check src/typemini/engine/engine.cjs
 
       - name: Node sidecar tests
         run: node --test tests/engine.test.cjs
