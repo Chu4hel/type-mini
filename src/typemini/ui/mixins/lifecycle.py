@@ -10,18 +10,21 @@ from ...speech import open_asr
 class LifecycleMixin:
     """События главного цикла Tk, трей, выход и индикатор памяти."""
 
-    def hide_to_tray(self):
+    def hide_to_tray(self) -> None:
+        """Сворачивает окно приложения в системный трей."""
         if self.tray is not None:
             self.root.withdraw()
         else:
             self.root.iconify()
 
-    def show_window(self):
+    def show_window(self) -> None:
+        """Показывает и фокусирует главное окно приложения."""
         self.root.deiconify()
         self.root.lift()
         self.root.focus_force()
 
-    def exit_app(self):
+    def exit_app(self) -> None:
+        """Завершает работу приложения, останавливая запись, движок и воркер."""
         if self.recording or self.meeting_recording:
             self.recording = False
             self.meeting_recording = False
@@ -38,7 +41,7 @@ class LifecycleMixin:
         self._shutdown_worker()
         self.root.destroy()
 
-    def _poll_events(self):
+    def _poll_events(self) -> None:
         while True:
             try:
                 event = self.events.get_nowait()
@@ -82,7 +85,8 @@ class LifecycleMixin:
                 self._handle_update_event(event)
         self.root.after(80, self._poll_events)
 
-    def update_memory(self):
+    def update_memory(self) -> None:
+        """Обновляет индикатор потребления памяти и контролирует автовыгрузку движка."""
         if self.proc is not None and self.proc.poll() is not None:
             proc = self.proc
             self.proc = None
@@ -101,7 +105,8 @@ class LifecycleMixin:
         self.mem.config(text=f"Оболочка: {shell_mb:.1f} МБ private · Движок: {engine_mb:.1f} МБ private")
         self.root.after(1000, self.update_memory)
 
-    def on_close(self):
+    def on_close(self) -> None:
+        """Обрабатывает закрытие главного окна: сворачивает в трей или завершает работу."""
         # Закрытие окна сворачивает в системный трей; полный выход — через меню трея или кнопку «Выход».
         if self.tray is not None:
             self.hide_to_tray()

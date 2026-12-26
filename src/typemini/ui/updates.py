@@ -8,7 +8,15 @@ from tkinter import messagebox
 from ..app_config import SEEN_FILE, SHELL_VERSION, UPDATE_URL
 
 
-def fetch_latest_update(url):
+def fetch_latest_update(url: str) -> dict:
+    """Получает информацию о последнем доступном релизе.
+
+    Args:
+        url: URL JSON-эндпоинта с данными о релизе.
+
+    Returns:
+        Словарь с ключами ``version`` и ``url``.
+    """
     request = urllib.request.Request(
         url,
         headers={"User-Agent": f"TypeMini/{SHELL_VERSION}", "Accept": "application/vnd.github+json"},
@@ -21,7 +29,12 @@ def fetch_latest_update(url):
     return {"version": str(tag), "url": data.get("html_url") or data.get("url") or ""}
 
 
-def read_seen_version():
+def read_seen_version() -> str:
+    """Читает версию, о которой пользователь уже уведомлялся.
+
+    Returns:
+        Строка версии или пустая строка, если файл отсутствует.
+    """
     try:
         with open(SEEN_FILE, "r", encoding="utf-8") as file:
             return file.read().strip()
@@ -29,7 +42,12 @@ def read_seen_version():
         return ""
 
 
-def write_seen_version(version):
+def write_seen_version(version: str) -> None:
+    """Сохраняет версию, о которой пользователь уже уведомлялся.
+
+    Args:
+        version: Строка версии для сохранения.
+    """
     try:
         os.makedirs(os.path.dirname(SEEN_FILE), exist_ok=True)
         with open(SEEN_FILE, "w", encoding="utf-8") as file:
@@ -41,7 +59,8 @@ def write_seen_version(version):
 class UpdatesMixin:
     """Фоновая проверка обновлений без автоматической установки."""
 
-    def check_updates_async(self):
+    def check_updates_async(self) -> None:
+        """Запускает фоновую проверку обновлений и обновляет статус в интерфейсе."""
         self.update_label.config(text="Обновления: проверяю…")
 
         def worker():

@@ -19,7 +19,8 @@ from ...storage import history_store as history
 class RecordingMixin:
     """Запись с микрофона/системного звука и вставка распознанного текста."""
 
-    def start_audio_capture(self):
+    def start_audio_capture(self) -> None:
+        """Запускает захват звука с выбранных источников (микрофон и/или система)."""
         self._mic_recorder = None
         self._sys_recorder = None
         if self.audio_source in ("mic", "all"):
@@ -38,7 +39,12 @@ class RecordingMixin:
                     self._mic_recorder = None
                 raise
 
-    def stop_audio_capture(self):
+    def stop_audio_capture(self) -> bytes:
+        """Останавливает захват звука и возвращает записанные PCM-данные.
+
+        Returns:
+            PCM-данные 16-бит моно с частотой 16000 Гц.
+        """
         mic_pcm = b""
         system_pcm = b""
         if self._mic_recorder is not None:
@@ -59,7 +65,8 @@ class RecordingMixin:
             return system_pcm
         return mic_pcm
 
-    def toggle_meeting(self):
+    def toggle_meeting(self) -> None:
+        """Запускает или останавливает запись встречи с последующей расшифровкой."""
         if self.recording:
             return
         if not self.meeting_recording:
@@ -107,7 +114,12 @@ class RecordingMixin:
                 self.status.config(text="Ошибка")
                 messagebox.showerror("Ошибка", str(error))
 
-    def paste_text(self, text):
+    def paste_text(self, text: str) -> None:
+        """Копирует текст в буфер обмена и при необходимости вставляет его в активное окно.
+
+        Args:
+            text: Текст для вставки.
+        """
         self.root.clipboard_clear()
         self.root.clipboard_append(text)
         self.root.update()
@@ -116,11 +128,11 @@ class RecordingMixin:
         self._paste_pending.append(text)
         self._flush_paste_queue()
 
-    def _retry_paste_queue(self):
+    def _retry_paste_queue(self) -> None:
         self._paste_retry_id = None
         self._flush_paste_queue()
 
-    def _flush_paste_queue(self):
+    def _flush_paste_queue(self) -> None:
         if not self._paste_pending or self._paste_retry_id is not None:
             return
         if win_utils.modifiers_currently_down():
@@ -135,7 +147,15 @@ class RecordingMixin:
         if self._paste_pending:
             self._paste_retry_id = self.root.after(120, self._retry_paste_queue)
 
-    def save_pcm_to_wav(self, pcm):
+    def save_pcm_to_wav(self, pcm: bytes) -> str:
+        """Сохраняет PCM-данные во временный WAV-файл.
+
+        Args:
+            pcm: PCM-данные 16-бит моно с частотой 16000 Гц.
+
+        Returns:
+            Путь к созданному WAV-файлу.
+        """
         fd, path = tempfile.mkstemp(prefix="type-mini-", suffix=".wav")
         os.close(fd)
         with wave.open(path, "wb") as wav:
@@ -145,14 +165,16 @@ class RecordingMixin:
             wav.writeframes(pcm)
         return path
 
-    def play_cue(self):
+    def play_cue(self) -> None:
+        """Проигрывает звуковой сигнал начала и окончания записи."""
         if self.sound_var.get() and winsound is not None:
             try:
                 winsound.MessageBeep(winsound.MB_ICONASTERISK)
             except Exception:
                 pass
 
-    def toggle_recording(self):
+    def toggle_recording(self) -> None:
+        """Запускает или останавливает обычную запись с последующей расшифровкой."""
         if self.meeting_recording:
             return
         if not self.recording:

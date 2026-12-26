@@ -85,12 +85,17 @@ class MiniTypeUI(
 ):
     """Композиция модульных миксинов приложения TypeMini."""
 
-    def __init__(self, root):
+    def __init__(self, root: tk.Tk) -> None:
+        """Инициализирует состояние приложения и строит главное окно.
+
+        Args:
+            root: Корневое окно Tkinter.
+        """
         init_app_state(self, root)
         build_main_window(self)
 
 
-def main():
+def main() -> None:
     """Запускает Tkinter-оболочку TypeMini."""
     application = tk.Tk()
     MiniTypeUI(application)

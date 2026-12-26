@@ -5,6 +5,7 @@ import ctypes.wintypes as wt
 import threading
 import time
 import uuid
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -24,6 +25,8 @@ DEVICE_STATE_ACTIVE = 1
 
 
 class GUID(ctypes.Structure):
+    """Структура Win32 GUID."""
+
     _fields_ = [
         ("Data1", wt.DWORD),
         ("Data2", wt.WORD),
@@ -32,7 +35,15 @@ class GUID(ctypes.Structure):
     ]
 
     @classmethod
-    def from_str(cls, value):
+    def from_str(cls, value: str) -> "GUID":
+        """Создаёт GUID из строкового представления.
+
+        Args:
+            value: Строка UUID, например "BCDE0395-E52F-467C-8E3D-C4579291692E".
+
+        Returns:
+            Экземпляр GUID с заполненными полями.
+        """
         data = uuid.UUID(value).bytes_le
         guid = cls()
         ctypes.memmove(ctypes.byref(guid), data, 16)
@@ -40,6 +51,8 @@ class GUID(ctypes.Structure):
 
 
 class PROPERTYKEY(ctypes.Structure):
+    """Структура Win32 PROPERTYKEY (GUID формата и идентификатор свойства)."""
+
     _fields_ = [("fmtid", GUID), ("pid", wt.DWORD)]
 
 
@@ -134,8 +147,12 @@ def _device_id(device):
         ole32.CoTaskMemFree(p_id)
 
 
-def list_output_devices():
-    """Список активных устройств вывода: [{'name': str, 'id': str}, ...]."""
+def list_output_devices() -> List[Dict[str, str]]:
+    """Список активных устройств вывода: [{'name': str, 'id': str}, ...].
+
+    Returns:
+        Список словарей с именем и идентификатором устройства вывода.
+    """
     devices = []
     initialized = _co_init()
     enumerator = None
@@ -176,13 +193,18 @@ def list_output_devices():
 class _StreamResampler:
     """Потоковый ресемплинг моно float32 -> PCM16 16 кГц."""
 
-    def __init__(self, input_rate):
+    def __init__(self, input_rate: int) -> None:
         self.step = float(input_rate) / 16000.0
         self.pos = 0.0
         self.pending = np.empty(0, dtype=np.float32)
         self.chunks = []
 
-    def feed(self, mono):
+    def feed(self, mono: Any) -> None:
+        """Добавляет порцию моно float32 и накапливает ресемплированный PCM16.
+
+        Args:
+            mono: Массив numpy с моно-сигналом float32.
+        """
         if mono.size == 0:
             return
         data = np.concatenate((self.pending, mono.astype(np.float32))) if self.pending.size else mono.astype(np.float32)
@@ -203,14 +225,19 @@ class _StreamResampler:
         else:
             self.pending = data
 
-    def result(self):
+    def result(self) -> bytes:
+        """Возвращает накопленный PCM16-поток.
+
+        Returns:
+            Байты PCM16 моно 16 кГц.
+        """
         return b"".join(self.chunks)
 
 
 class WasapiLoopbackRecorder:
     """Запись системного звука с выбранного устройства вывода (loopback)."""
 
-    def __init__(self, device_id=None):
+    def __init__(self, device_id: Optional[str] = None) -> None:
         self.device_id = device_id
         self._thread = None
         self._stop_event = threading.Event()
@@ -219,7 +246,8 @@ class WasapiLoopbackRecorder:
         self._started = False
         self._chunks = []
 
-    def start(self):
+    def start(self) -> None:
+        """Запускает захват системного звука в фоновом потоке."""
         if self._thread and self._thread.is_alive():
             raise RuntimeError("запись системного звука уже идёт")
         self._stop_event.clear()
@@ -237,7 +265,12 @@ class WasapiLoopbackRecorder:
         if not self._started:
             raise OSError("не удалось запустить захват системного звука")
 
-    def stop(self):
+    def stop(self) -> bytes:
+        """Останавливает захват и возвращает записанные PCM16-данные.
+
+        Returns:
+            Байты записанного PCM16 моно 16 кГц.
+        """
         self._stop_event.set()
         if self._thread:
             self._thread.join(timeout=5)
@@ -379,8 +412,15 @@ class WasapiLoopbackRecorder:
                 self._ready.set()
 
 
-def mix_pcm16(streams):
-    """Смешивает несколько потоков PCM16 моно 16 кГц в один."""
+def mix_pcm16(streams: List[bytes]) -> bytes:
+    """Смешивает несколько потоков PCM16 моно 16 кГц в один.
+
+    Args:
+        streams: Список байтовых PCM16-потоков.
+
+    Returns:
+        Смешанный PCM16-поток.
+    """
     packed = [np.frombuffer(pcm, dtype="<i2").astype(np.int32) for pcm in streams if pcm]
     if not packed:
         return b""

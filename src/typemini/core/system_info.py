@@ -4,6 +4,8 @@ import ctypes.wintypes as wt
 
 
 class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+    """Структура Windows с показателями памяти процесса (PROCESS_MEMORY_COUNTERS)."""
+
     _fields_ = [
         ("cb", wt.DWORD),
         ("PageFaultCount", wt.DWORD),
@@ -18,7 +20,15 @@ class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
     ]
 
 
-def private_mb(pid):
+def private_mb(pid: int) -> float:
+    """Возвращает объём приватной памяти процесса в мегабайтах.
+
+    Args:
+        pid: Идентификатор процесса Windows.
+
+    Returns:
+        Размер приватной памяти процесса в мегабайтах или 0.0 при ошибке.
+    """
     if not pid:
         return 0.0
     k32 = ctypes.windll.kernel32

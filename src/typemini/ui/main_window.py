@@ -2,14 +2,19 @@
 import threading
 import tkinter as tk
 from tkinter import ttk
+from typing import Any
 
 from ..app_config import AUTOSTART_NAME
 from ..platform_win import win_utils
 from .ui_tooltip import TOOLTIPS
 
 
-def build_main_window(app):
-    """Создаёт виджеты главного окна и запускает фоновые подсистемы приложения."""
+def build_main_window(app: Any) -> None:
+    """Создаёт виджеты главного окна и запускает фоновые подсистемы приложения.
+
+    Args:
+        app: Экземпляр MiniTypeUI, для которого строится окно.
+    """
     root = app.root
     root.title("Type mini — лёгкая оболочка")
     root.minsize(680, 700)

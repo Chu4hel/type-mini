@@ -5,7 +5,17 @@ from ..core import i18n
 
 
 class ToolTip:
-    def __init__(self, widget, text, delay=450, wraplength=360):
+    """Всплывающая подсказка для Tkinter-виджета."""
+
+    def __init__(self, widget: tk.Widget, text: str, delay: int = 450, wraplength: int = 360) -> None:
+        """Создаёт подсказку и привязывает её к событиям виджета.
+
+        Args:
+            widget: Виджет Tk, для которого показывается подсказка.
+            text: Текст подсказки.
+            delay: Задержка перед показом в миллисекундах.
+            wraplength: Ширина переноса текста в пикселях.
+        """
         self.widget = widget
         self.text = text
         self.delay = delay

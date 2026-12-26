@@ -1,8 +1,18 @@
 # Разбор строкового описания горячей клавиши ("Ctrl+Alt+Space") в модификаторы и VK-код.
+from typing import Tuple
+
 from .win_utils import MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN
 
 
-def parse_hotkey(spec):
+def parse_hotkey(spec: str) -> Tuple[int, int]:
+    """Разбирает строковое описание горячей клавиши в модификаторы и VK-код.
+
+    Args:
+        spec: Строка вида "Ctrl+Alt+Space".
+
+    Returns:
+        Кортеж (битовая маска модификаторов, виртуальный код клавиши).
+    """
     mods = MOD_NOREPEAT
     key = "Space"
     for part in spec.replace("+", " ").split():

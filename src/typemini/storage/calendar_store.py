@@ -4,9 +4,10 @@ import datetime as dt
 import os
 import urllib.request
 import uuid
+from typing import Any, Dict, List, Optional
 
 
-def _unfold(text):
+def _unfold(text: str) -> List[str]:
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     result = []
     for line in lines:
@@ -17,7 +18,7 @@ def _unfold(text):
     return result
 
 
-def _parse_datetime(value):
+def _parse_datetime(value: Optional[str]) -> Optional[dt.datetime]:
     value = (value or "").strip()
     if not value:
         return None
@@ -35,13 +36,22 @@ def _parse_datetime(value):
         return None
 
 
-def _unescape(value):
+def _unescape(value: str) -> str:
     return (
         value.replace("\\n", "\n").replace("\\N", "\n").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
     )
 
 
-def parse_ics(text):
+def parse_ics(text: str) -> List[Dict[str, Any]]:
+    """Разбирает содержимое .ics и возвращает список событий.
+
+    Args:
+        text: Текст календаря в формате iCalendar.
+
+    Returns:
+        Список словарей событий с полями uid, summary, description,
+        location, start и end.
+    """
     events = []
     current = None
     for line in _unfold(text):
@@ -76,7 +86,18 @@ def parse_ics(text):
     return events
 
 
-def load_ics(source):
+def load_ics(source: str) -> str:
+    """Загружает текст .ics из локального файла или по URL.
+
+    Args:
+        source: Путь к файлу или URL календаря .ics.
+
+    Returns:
+        Текст календаря в формате iCalendar.
+
+    Raises:
+        ValueError: Если источник не указан.
+    """
     source = (source or "").strip()
     if not source:
         raise ValueError("не указан путь или URL .ics")
@@ -95,7 +116,21 @@ def load_ics(source):
     return text
 
 
-def upcoming_events(source, days=30, now=None):
+def upcoming_events(
+    source: str,
+    days: int = 30,
+    now: Optional[dt.datetime] = None,
+) -> List[Dict[str, Any]]:
+    """Возвращает ближайшие события из календаря .ics.
+
+    Args:
+        source: Путь к файлу или URL календаря .ics.
+        days: Горизонт поиска в днях.
+        now: Текущая дата и время (по умолчанию текущий момент).
+
+    Returns:
+        Список ближайших событий, отсортированный по времени начала.
+    """
     now = now or dt.datetime.now()
     events = parse_ics(load_ics(source))
     horizon = now + dt.timedelta(days=days)
@@ -111,5 +146,13 @@ def upcoming_events(source, days=30, now=None):
     return result
 
 
-def start_of_day(value):
+def start_of_day(value: dt.datetime) -> dt.datetime:
+    """Возвращает начало суток для указанной даты.
+
+    Args:
+        value: Дата и время.
+
+    Returns:
+        Дата и время начала соответствующих суток.
+    """
     return dt.datetime.combine(value.date(), dt.time.min)

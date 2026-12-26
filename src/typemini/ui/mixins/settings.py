@@ -4,6 +4,7 @@ import os
 import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox
+from typing import Any
 
 from ...app_config import AUTOSTART_NAME, BASE_DIR, IDLE_UNLOAD_SEC
 from ...audio import wasapi_audio
@@ -17,21 +18,31 @@ from ...speech import model_manager, open_asr
 class SettingsMixin:
     """Действия пользователя в блоке настроек главного окна."""
 
-    def _int_setting(self, key, default, minimum=0):
+    def _int_setting(self, key: str, default: int, minimum: int = 0) -> int:
         try:
             return max(minimum, int(self.settings.get(key, default)))
         except (TypeError, ValueError):
             return default
 
-    def _type_engine_available(self):
+    def _type_engine_available(self) -> bool:
         return os.path.exists(model_manager.default_addon_path())
 
-    def current_asr_provider(self):
+    def current_asr_provider(self) -> str:
+        """Возвращает код текущего провайдера распознавания речи.
+
+        Returns:
+            Код провайдера: «type» или «open».
+        """
         if self.asr_provider in ("type", "open"):
             return self.asr_provider
         return "type" if self._type_engine_available() else "open"
 
-    def on_asr_provider_changed(self, _event=None):
+    def on_asr_provider_changed(self, _event: Any = None) -> None:
+        """Обрабатывает смену провайдера распознавания речи в настройках.
+
+        Args:
+            _event: Событие изменения значения (не используется).
+        """
         self.asr_provider = self.asr_provider_label_to_code.get(self.asr_provider_var.get(), "type")
         if self.asr_provider == "open":
             if self.proc:
@@ -46,7 +57,8 @@ class SettingsMixin:
         else:
             self.status.config(text="Движок распознавания: установленный Type (GigaAM v4)")
 
-    def show_first_run_dialog(self):
+    def show_first_run_dialog(self) -> None:
+        """Показывает диалог выбора движка распознавания при первом запуске."""
         if self.asr_provider in ("type", "open"):
             return
         type_available = self._type_engine_available()
@@ -93,7 +105,13 @@ class SettingsMixin:
         self.apply_tooltips(window)
         self.first_run_dialog = window
 
-    def finish_first_run(self, provider, window):
+    def finish_first_run(self, provider: str, window: Any) -> None:
+        """Завершает выбор движка в диалоге первого запуска.
+
+        Args:
+            provider: Выбранный код провайдера распознавания.
+            window: Окно диалога, которое нужно закрыть.
+        """
         self.asr_provider = provider if provider in ("type", "open") else self.current_asr_provider()
         self.asr_provider_var.set(i18n.tr(self.asr_provider_labels[self.asr_provider]))
         self.save_settings()
@@ -110,7 +128,8 @@ class SettingsMixin:
             self.status.config(text="Скачиваю модель " + open_asr.MODEL_SPEC["label"] + "…")
             self.start_model_download(open_asr.MODEL_ID)
 
-    def save_settings(self):
+    def save_settings(self) -> None:
+        """Сохраняет текущие настройки интерфейса в файл настроек."""
         self.cloud_enabled = bool(self.cloud_var.get())
         self.cloud_base_url = self.cloud_url_var.get().strip() or "https://api.openai.com/v1"
         self.cloud_model = self.cloud_model_var.get().strip() or "whisper-1"
@@ -149,21 +168,24 @@ class SettingsMixin:
             "open_llm_model": self.open_llm_model,
         })
 
-    def pick_audio_folder(self):
+    def pick_audio_folder(self) -> None:
+        """Открывает диалог выбора папки для аудиозаписей и сохраняет выбор."""
         path = filedialog.askdirectory(title="Папка для аудиозаписей", initialdir=self.audio_dir if os.path.isdir(self.audio_dir) else os.path.expanduser("~"))
         if path:
             self.audio_dir = path
             self.audio_var.set(path)
             self.save_settings()
 
-    def pick_notes_folder(self):
+    def pick_notes_folder(self) -> None:
+        """Открывает диалог выбора папки для файлов заметок и сохраняет выбор."""
         path = filedialog.askdirectory(title="Папка для файлов заметок", initialdir=self.notes_dir if os.path.isdir(self.notes_dir) else os.path.expanduser("~"))
         if path:
             self.notes_dir = path
             self.notes_var.set(path)
             self.save_settings()
 
-    def apply_idle_timeout(self):
+    def apply_idle_timeout(self) -> None:
+        """Применяет таймаут автовыгрузки движка и передаёт его работающему движку."""
         try:
             seconds = max(5, int(self.idle_var.get()))
         except (TypeError, ValueError):
@@ -180,7 +202,8 @@ class SettingsMixin:
             except Exception:
                 pass
 
-    def refresh_mics(self):
+    def refresh_mics(self) -> None:
+        """Обновляет список доступных устройств ввода в выпадающем списке."""
         devices = win_utils.list_input_devices()
         default_label = i18n.tr("Система по умолчанию")
         self.mic_map = {default_label: None}
@@ -197,11 +220,17 @@ class SettingsMixin:
                 break
         self.mic_var.set(selected)
 
-    def on_mic_selected(self, _event=None):
+    def on_mic_selected(self, _event: Any = None) -> None:
+        """Обрабатывает выбор микрофона в списке устройств.
+
+        Args:
+            _event: Событие изменения значения (не используется).
+        """
         self.mic_device = self.mic_map.get(self.mic_var.get())
         self.save_settings()
 
-    def refresh_output_devices(self):
+    def refresh_output_devices(self) -> None:
+        """Обновляет список доступных устройств вывода в выпадающем списке."""
         devices = wasapi_audio.list_output_devices()
         default_label = i18n.tr("Система по умолчанию")
         self.output_map = {default_label: ""}
@@ -220,15 +249,34 @@ class SettingsMixin:
                 break
         self.output_var.set(selected)
 
-    def on_output_selected(self, _event=None):
+    def on_output_selected(self, _event: Any = None) -> None:
+        """Обрабатывает выбор устройства вывода звука.
+
+        Args:
+            _event: Событие изменения значения (не используется).
+        """
         self.output_device_id = self.output_map.get(self.output_var.get(), "")
         self.save_settings()
 
-    def on_audio_source_changed(self, _event=None):
+    def on_audio_source_changed(self, _event: Any = None) -> None:
+        """Обрабатывает смену источника записи звука.
+
+        Args:
+            _event: Событие изменения значения (не используется).
+        """
         self.audio_source = self.source_label_to_code.get(self.source_var.get(), "mic")
         self.save_settings()
 
-    def restart_hotkey(self, spec, initial=False):
+    def restart_hotkey(self, spec: str, initial: bool = False) -> bool:
+        """Перезапускает регистрацию глобальной горячей клавиши.
+
+        Args:
+            spec: Строковое описание комбинации горячей клавиши.
+            initial: Признак начальной регистрации без отката к прежней комбинации.
+
+        Returns:
+            True, если комбинация успешно зарегистрирована, иначе False.
+        """
         try:
             mods, vk = parse_hotkey(spec)
         except Exception as error:
@@ -256,7 +304,12 @@ class SettingsMixin:
         self.hint.config(text=f"Горячая клавиша {spec}: {mode_text}")
         return True
 
-    def on_activation_mode_changed(self, _event=None):
+    def on_activation_mode_changed(self, _event: Any = None) -> None:
+        """Обрабатывает смену режима активации горячей клавиши.
+
+        Args:
+            _event: Событие изменения значения (не используется).
+        """
         self.activation_mode = "hold" if self.activation_var.get() == i18n.tr("Удерживать") else "toggle"
         self.save_settings()
         if not self.restart_hotkey(self.hotkey_spec, initial=True):
@@ -265,7 +318,8 @@ class SettingsMixin:
                 "Не удалось включить выбранный режим горячей клавиши; проверьте комбинацию.",
             )
 
-    def apply_hotkey(self):
+    def apply_hotkey(self) -> None:
+        """Применяет новую комбинацию горячей клавиши из поля ввода."""
         new_spec = self.hotkey_var.get().strip()
         try:
             parse_hotkey(new_spec)
@@ -281,7 +335,8 @@ class SettingsMixin:
             self.restart_hotkey(old_spec, initial=True)
             messagebox.showerror("Горячая клавиша", f"Не удалось занять {new_spec}. Оставлена {old_spec}.")
 
-    def apply_autostart(self):
+    def apply_autostart(self) -> None:
+        """Включает или выключает автозапуск приложения вместе с системой."""
         enabled = bool(self.autostart_var.get())
         pythonw = sys.executable
         candidate = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
@@ -296,13 +351,19 @@ class SettingsMixin:
             return
         self.save_settings()
 
-    def on_llm_toggle(self):
+    def on_llm_toggle(self) -> None:
+        """Обрабатывает включение или выключение локальной LLM."""
         self.save_settings()
         if self.proc:
             self.stop_engine()
             self.status.config(text="Движок выгружен — настройки LLM применятся при следующем запуске")
 
-    def on_llm_model_changed(self, _event=None):
+    def on_llm_model_changed(self, _event: Any = None) -> None:
+        """Обрабатывает выбор модели локальной LLM.
+
+        Args:
+            _event: Событие изменения значения (не используется).
+        """
         self.llm_model = self.llm_model_label_to_id.get(self.llm_model_var.get(), "giga600m")
         self.save_settings()
         if self.proc:

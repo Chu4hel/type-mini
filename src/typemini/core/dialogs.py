@@ -4,7 +4,8 @@ from tkinter import filedialog, messagebox
 from . import i18n
 
 
-def install_dialog_translation():
+def install_dialog_translation() -> None:
+    """Устанавливает локализованные обёртки для стандартных диалогов Tk."""
     original_error = messagebox.showerror
     original_info = messagebox.showinfo
     original_warning = messagebox.showwarning

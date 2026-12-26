@@ -9,7 +9,8 @@ from ...storage import vocab_store
 class VocabMixin:
     """Окно пользовательского словаря и автозамен."""
 
-    def open_vocab_window(self):
+    def open_vocab_window(self) -> None:
+        """Открывает окно словаря и автозамен или поднимает уже открытое."""
         if self.vocab_window is not None and self.vocab_window.winfo_exists():
             self.vocab_window.lift()
             self.refresh_vocab_lists()
@@ -74,7 +75,8 @@ class VocabMixin:
         self.apply_tooltips(window)
         self.refresh_vocab_lists()
 
-    def close_vocab_window(self):
+    def close_vocab_window(self) -> None:
+        """Закрывает окно словаря и автозамен."""
         if self.vocab_window is not None:
             try:
                 self.vocab_window.destroy()
@@ -82,7 +84,8 @@ class VocabMixin:
                 pass
         self.vocab_window = None
 
-    def refresh_vocab_lists(self):
+    def refresh_vocab_lists(self) -> None:
+        """Обновляет списки слов и автозамен в открытом окне словаря."""
         if self.vocab_window is None or not self.vocab_window.winfo_exists():
             return
         self.vocab_words_listbox.delete(0, "end")
@@ -94,7 +97,8 @@ class VocabMixin:
         self.vocab_use_var.set(bool(self.vocab.get("use_replacements", True)))
         self.vocab_fuzzy_var.set(bool(self.vocab.get("fuzzy_words", False)))
 
-    def save_vocab_ui(self):
+    def save_vocab_ui(self) -> None:
+        """Сохраняет настройки словаря и автозамен на диск."""
         if self.vocab_window is not None and self.vocab_window.winfo_exists():
             self.vocab["use_replacements"] = bool(self.vocab_use_var.get())
             self.vocab["fuzzy_words"] = bool(self.vocab_fuzzy_var.get())
@@ -103,7 +107,8 @@ class VocabMixin:
         except OSError as error:
             messagebox.showerror("Словарь", str(error))
 
-    def add_vocab_word(self):
+    def add_vocab_word(self) -> None:
+        """Добавляет слово из поля ввода в пользовательский словарь."""
         word = self.vocab_word_entry.get().strip()
         if not word:
             return
@@ -113,7 +118,8 @@ class VocabMixin:
             self.refresh_vocab_lists()
         self.vocab_word_entry.delete(0, "end")
 
-    def remove_vocab_word(self):
+    def remove_vocab_word(self) -> None:
+        """Удаляет выбранное слово из пользовательского словаря."""
         selection = self.vocab_words_listbox.curselection()
         if not selection:
             return
@@ -124,7 +130,8 @@ class VocabMixin:
             self.save_vocab_ui()
             self.refresh_vocab_lists()
 
-    def add_vocab_replacement(self):
+    def add_vocab_replacement(self) -> None:
+        """Добавляет автозамену из полей ввода в словарь."""
         source = self.vocab_from_entry.get().strip()
         target = self.vocab_to_entry.get().strip()
         if not source:
@@ -135,7 +142,8 @@ class VocabMixin:
         self.vocab_from_entry.delete(0, "end")
         self.vocab_to_entry.delete(0, "end")
 
-    def remove_vocab_replacement(self):
+    def remove_vocab_replacement(self) -> None:
+        """Удаляет выбранную автозамену из словаря."""
         selection = self.vocab_repl_listbox.curselection()
         if not selection:
             return

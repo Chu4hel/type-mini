@@ -1,6 +1,7 @@
 # Окно локального календаря .ics: события и запуск записи встречи.
 import tkinter as tk
 from tkinter import filedialog, messagebox
+from typing import Any
 
 from ...platform_win import win_utils
 from ...storage import calendar_store
@@ -9,7 +10,8 @@ from ...storage import calendar_store
 class CalendarMixin:
     """Окно календаря и запуск встречи из события."""
 
-    def open_calendar_window(self):
+    def open_calendar_window(self) -> None:
+        """Открывает окно календаря .ics или поднимает уже открытое."""
         if self.calendar_window is not None and self.calendar_window.winfo_exists():
             self.calendar_window.lift()
             self.refresh_calendar()
@@ -58,7 +60,8 @@ class CalendarMixin:
         self.apply_tooltips(window)
         self.refresh_calendar()
 
-    def close_calendar_window(self):
+    def close_calendar_window(self) -> None:
+        """Закрывает окно календаря."""
         if self.calendar_window is not None:
             try:
                 self.calendar_window.destroy()
@@ -66,7 +69,8 @@ class CalendarMixin:
                 pass
         self.calendar_window = None
 
-    def pick_calendar_ics(self):
+    def pick_calendar_ics(self) -> None:
+        """Открывает диалог выбора файла .ics и загружает выбранный календарь."""
         path = filedialog.askopenfilename(
             title="Выберите файл календаря .ics",
             filetypes=[("Календарь iCal", "*.ics"), ("Все файлы", "*.*")],
@@ -78,7 +82,8 @@ class CalendarMixin:
         self.save_settings()
         self.refresh_calendar()
 
-    def refresh_calendar(self):
+    def refresh_calendar(self) -> None:
+        """Перечитывает файл календаря и обновляет список ближайших событий."""
         if self.calendar_window is None or not self.calendar_window.winfo_exists():
             return
         source = self.calendar_var.get().strip() if hasattr(self, "calendar_var") else ""
@@ -106,7 +111,7 @@ class CalendarMixin:
         self.calendar_listbox.selection_set(0)
         self.on_calendar_select()
 
-    def _selected_calendar_entry(self):
+    def _selected_calendar_entry(self) -> dict[str, Any] | None:
         if not hasattr(self, "calendar_listbox"):
             return None
         selection = self.calendar_listbox.curselection()
@@ -117,7 +122,12 @@ class CalendarMixin:
             return self.calendar_entries[index]
         return None
 
-    def on_calendar_select(self, _event=None):
+    def on_calendar_select(self, _event: Any = None) -> None:
+        """Показывает подробности выбранного события календаря.
+
+        Args:
+            _event: Событие списка Tk (необязательно).
+        """
         if not hasattr(self, "calendar_preview"):
             return
         event = self._selected_calendar_entry()
@@ -140,7 +150,8 @@ class CalendarMixin:
             lines.append(event["description"])
         self.calendar_preview.insert("1.0", "\n".join(lines))
 
-    def start_meeting_from_calendar(self):
+    def start_meeting_from_calendar(self) -> None:
+        """Закрывает календарь и запускает запись встречи."""
         self.close_calendar_window()
         if self.recording or self.meeting_recording:
             messagebox.showinfo("Встреча", "Запись уже идёт.")

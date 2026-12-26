@@ -4,6 +4,7 @@ import os
 import time
 import uuid
 import wave
+from typing import Any, Dict, List, Optional
 
 APP_DIR = os.path.join(os.environ.get("APPDATA", ""), "TypeMini")
 HISTORY_FILE = os.path.join(APP_DIR, "history.jsonl")
@@ -11,11 +12,29 @@ DEFAULT_AUDIO_DIR = os.path.join(APP_DIR, "audio")
 DEFAULT_NOTES_DIR = os.path.join(APP_DIR, "notes")
 
 
-def _ensure_dir(path):
+def _ensure_dir(path: str) -> None:
     os.makedirs(path, exist_ok=True)
 
 
-def add_entry(text, asr_text="", source="mic", audio_path="", duration_sec=0):
+def add_entry(
+    text: str,
+    asr_text: str = "",
+    source: str = "mic",
+    audio_path: str = "",
+    duration_sec: float = 0,
+) -> Dict[str, Any]:
+    """Добавляет новую запись в локальную историю диктовок.
+
+    Args:
+        text: Итоговый текст записи.
+        asr_text: Исходный распознанный текст.
+        source: Источник диктовки (например, «mic»).
+        audio_path: Путь к сохранённому аудиофайлу.
+        duration_sec: Длительность записи в секундах.
+
+    Returns:
+        Созданную запись в виде словаря.
+    """
     entry = {
         "id": uuid.uuid4().hex,
         "timestamp": time.time(),
@@ -31,7 +50,15 @@ def add_entry(text, asr_text="", source="mic", audio_path="", duration_sec=0):
     return entry
 
 
-def load_history(limit=1000):
+def load_history(limit: int = 1000) -> List[Dict[str, Any]]:
+    """Загружает записи истории в порядке убывания времени.
+
+    Args:
+        limit: Максимальное количество возвращаемых записей.
+
+    Returns:
+        Список записей истории.
+    """
     if not os.path.exists(HISTORY_FILE):
         return []
     entries = []
@@ -53,7 +80,16 @@ def load_history(limit=1000):
     return entries[:limit]
 
 
-def search_history(query, limit=500):
+def search_history(query: Optional[str], limit: int = 500) -> List[Dict[str, Any]]:
+    """Ищет записи истории по тексту и распознанному тексту.
+
+    Args:
+        query: Поисковая строка.
+        limit: Максимальное количество возвращаемых записей.
+
+    Returns:
+        Список найденных записей истории.
+    """
     query = (query or "").strip().lower()
     entries = load_history(limit=5000)
     if not query:
@@ -65,7 +101,8 @@ def search_history(query, limit=500):
     ][:limit]
 
 
-def clear_history():
+def clear_history() -> None:
+    """Удаляет файл истории диктовок, если он существует."""
     try:
         if os.path.exists(HISTORY_FILE):
             os.remove(HISTORY_FILE)
@@ -73,11 +110,27 @@ def clear_history():
         pass
 
 
-def format_entry_time(entry):
+def format_entry_time(entry: Dict[str, Any]) -> str:
+    """Форматирует время записи в читаемую строку.
+
+    Args:
+        entry: Запись истории.
+
+    Returns:
+        Строка с датой и временем записи.
+    """
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(entry.get("timestamp", 0)))
 
 
-def format_entry(entry):
+def format_entry(entry: Dict[str, Any]) -> str:
+    """Форматирует запись истории в текстовый вид.
+
+    Args:
+        entry: Запись истории.
+
+    Returns:
+        Отформатированный текст записи.
+    """
     header = f"[{format_entry_time(entry)}] ({entry.get('source', 'mic')})"
     text = str(entry.get("text", ""))
     asr = str(entry.get("asr_text", ""))
@@ -86,13 +139,29 @@ def format_entry(entry):
     return f"{header}\n{text}\n"
 
 
-def export_entries(entries, path):
+def export_entries(entries: List[Dict[str, Any]], path: str) -> None:
+    """Экспортирует записи истории в текстовый файл.
+
+    Args:
+        entries: Список записей истории.
+        path: Путь к файлу для экспорта.
+    """
     with open(path, "w", encoding="utf-8") as file:
         for entry in entries:
             file.write(format_entry(entry) + "\n")
 
 
-def save_audio_pcm(pcm, audio_dir=None, prefix="Type"):
+def save_audio_pcm(pcm: bytes, audio_dir: Optional[str] = None, prefix: str = "Type") -> str:
+    """Сохраняет PCM-аудио в WAV-файл.
+
+    Args:
+        pcm: Сырые PCM-данные.
+        audio_dir: Каталог для сохранения (по умолчанию стандартный).
+        prefix: Префикс имени файла.
+
+    Returns:
+        Путь к сохранённому WAV-файлу.
+    """
     directory = audio_dir or DEFAULT_AUDIO_DIR
     _ensure_dir(directory)
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -109,14 +178,32 @@ def save_audio_pcm(pcm, audio_dir=None, prefix="Type"):
     return path
 
 
-def note_file_path(entry, notes_dir=None):
+def note_file_path(entry: Dict[str, Any], notes_dir: Optional[str] = None) -> str:
+    """Возвращает путь к файлу заметки для записи истории.
+
+    Args:
+        entry: Запись истории.
+        notes_dir: Каталог для заметок (по умолчанию стандартный).
+
+    Returns:
+        Путь к файлу заметки.
+    """
     directory = notes_dir or DEFAULT_NOTES_DIR
     day = time.strftime("%Y-%m-%d", time.localtime(entry.get("timestamp", time.time())))
     stamp = time.strftime("%H-%M-%S", time.localtime(entry.get("timestamp", time.time())))
     return os.path.join(directory, day, f"Type-{stamp}.txt")
 
 
-def save_note_file(entry, notes_dir=None):
+def save_note_file(entry: Dict[str, Any], notes_dir: Optional[str] = None) -> str:
+    """Сохраняет запись истории в файл заметки.
+
+    Args:
+        entry: Запись истории.
+        notes_dir: Каталог для заметок (по умолчанию стандартный).
+
+    Returns:
+        Путь к сохранённому файлу заметки.
+    """
     path = note_file_path(entry, notes_dir)
     _ensure_dir(os.path.dirname(path))
     with open(path, "w", encoding="utf-8") as file:
@@ -124,7 +211,16 @@ def save_note_file(entry, notes_dir=None):
     return path
 
 
-def rebuild_note_files(entries, notes_dir=None):
+def rebuild_note_files(entries: List[Dict[str, Any]], notes_dir: Optional[str] = None) -> List[str]:
+    """Пересоздаёт файлы заметок для списка записей истории.
+
+    Args:
+        entries: Список записей истории.
+        notes_dir: Каталог для заметок (по умолчанию стандартный).
+
+    Returns:
+        Список путей к успешно сохранённым файлам заметок.
+    """
     saved = []
     for entry in entries:
         try:
@@ -134,7 +230,12 @@ def rebuild_note_files(entries, notes_dir=None):
     return saved
 
 
-def remove_entry(entry_id):
+def remove_entry(entry_id: str) -> None:
+    """Удаляет запись из истории по её идентификатору.
+
+    Args:
+        entry_id: Идентификатор удаляемой записи.
+    """
     entries = load_history(limit=100000)
     kept = [entry for entry in entries if entry.get("id") != entry_id]
     _ensure_dir(APP_DIR)

@@ -1,6 +1,7 @@
 # Окно истории диктовок: поиск, семантический поиск, экспорт, удаление, заметки.
 import tkinter as tk
 from tkinter import filedialog, messagebox
+from typing import Any
 
 from ...platform_win import win_utils
 from ...storage import history_store as history
@@ -9,7 +10,8 @@ from ...storage import history_store as history
 class HistoryMixin:
     """Окно истории и операции с записями истории."""
 
-    def open_history(self):
+    def open_history(self) -> None:
+        """Открывает окно истории диктовок или поднимает уже открытое."""
         if self.history_window is not None and self.history_window.winfo_exists():
             self.history_window.lift()
             self.refresh_history_if_open()
@@ -63,7 +65,8 @@ class HistoryMixin:
         self.apply_tooltips(window)
         self.refresh_history()
 
-    def close_history(self):
+    def close_history(self) -> None:
+        """Закрывает окно истории диктовок."""
         if self.history_window is not None:
             try:
                 self.history_window.destroy()
@@ -71,11 +74,13 @@ class HistoryMixin:
                 pass
         self.history_window = None
 
-    def refresh_history_if_open(self):
+    def refresh_history_if_open(self) -> None:
+        """Обновляет список истории, если окно истории сейчас открыто."""
         if self.history_window is not None and self.history_window.winfo_exists():
             self.refresh_history()
 
-    def refresh_history(self):
+    def refresh_history(self) -> None:
+        """Перечитывает историю с учётом строки поиска и обновляет список."""
         if self.history_window is None or not self.history_window.winfo_exists():
             return
         self.history_scores = {}
@@ -87,7 +92,8 @@ class HistoryMixin:
             self.history_listbox.insert("end", f"{history.format_entry_time(entry)} · {entry.get('source', '')} · {preview}")
         self.history_preview.delete("1.0", "end")
 
-    def semantic_history_search(self):
+    def semantic_history_search(self) -> None:
+        """Ищет записи истории по смыслу с помощью локальной модели эмбеддингов."""
         if self.history_window is None or not self.history_window.winfo_exists():
             return
         query = self.history_search_var.get().strip()
@@ -119,7 +125,7 @@ class HistoryMixin:
             self.history_preview.delete("1.0", "end")
             self.history_preview.insert("1.0", "Семантический поиск недоступен: " + str(error))
 
-    def _selected_history_entry(self):
+    def _selected_history_entry(self) -> dict[str, Any] | None:
         selection = self.history_listbox.curselection() if hasattr(self, "history_listbox") else ()
         if not selection:
             return None
@@ -128,7 +134,12 @@ class HistoryMixin:
             return self.history_entries[index]
         return None
 
-    def on_history_select(self, _event=None):
+    def on_history_select(self, _event: Any = None) -> None:
+        """Показывает подробности выбранной записи истории.
+
+        Args:
+            _event: Событие списка Tk (необязательно).
+        """
         entry = self._selected_history_entry()
         if not entry:
             return
@@ -137,7 +148,8 @@ class HistoryMixin:
         prefix = f"Совпадение по смыслу: {score:.2f}\n\n" if score is not None else ""
         self.history_preview.insert("1.0", prefix + history.format_entry(entry))
 
-    def copy_history_selected(self):
+    def copy_history_selected(self) -> None:
+        """Копирует текст выбранной записи истории в буфер обмена."""
         entry = self._selected_history_entry()
         if not entry:
             return
@@ -145,7 +157,8 @@ class HistoryMixin:
         self.root.clipboard_append(str(entry.get("text", "")))
         self.root.update()
 
-    def export_history(self):
+    def export_history(self) -> None:
+        """Экспортирует выбранную или все записи истории в текстовый файл."""
         entry = self._selected_history_entry()
         path = filedialog.asksaveasfilename(
             title="Экспорт истории",
@@ -162,7 +175,8 @@ class HistoryMixin:
         except OSError as error:
             messagebox.showerror("Экспорт", str(error))
 
-    def delete_history_selected(self):
+    def delete_history_selected(self) -> None:
+        """Удаляет выбранную запись истории после подтверждения."""
         entry = self._selected_history_entry()
         if not entry:
             return
@@ -171,13 +185,15 @@ class HistoryMixin:
         history.remove_entry(entry.get("id"))
         self.refresh_history()
 
-    def clear_history(self):
+    def clear_history(self) -> None:
+        """Полностью очищает историю диктовок после подтверждения."""
         if not messagebox.askyesno("Очистить историю", "Удалить всю историю диктовок? Это действие нельзя отменить."):
             return
         history.clear_history()
         self.refresh_history()
 
-    def rebuild_note_files(self):
+    def rebuild_note_files(self) -> None:
+        """Пересоздаёт файлы заметок по всем записям истории."""
         entries = history.load_history(limit=100000)
         saved = history.rebuild_note_files(entries, self.notes_dir)
         messagebox.showinfo("Заметки", f"Сохранено файлов заметок: {len(saved)}")

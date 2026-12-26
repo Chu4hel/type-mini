@@ -428,16 +428,34 @@ PHRASES = [
 ]
 
 
-def set_language(language):
+def set_language(language: str) -> None:
+    """Устанавливает текущий язык интерфейса.
+
+    Args:
+        language: Код языка; значения, начинающиеся с «en», включают английский.
+    """
     global LANGUAGE
     LANGUAGE = "en" if str(language).lower().startswith("en") else "ru"
 
 
-def get_language():
+def get_language() -> str:
+    """Возвращает текущий язык интерфейса.
+
+    Returns:
+        Код языка: ``"ru"`` или ``"en"``.
+    """
     return LANGUAGE
 
 
-def tr(text):
+def tr(text: str) -> str:
+    """Переводит строку интерфейса на текущий язык.
+
+    Args:
+        text: Исходная строка для перевода.
+
+    Returns:
+        Переведённая строка или исходное значение, если перевод не требуется.
+    """
     if not isinstance(text, str) or LANGUAGE != "en" or not text:
         return text
     if text in TRANSLATIONS:

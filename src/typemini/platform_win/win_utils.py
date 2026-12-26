@@ -5,6 +5,7 @@ import ctypes.wintypes as wt
 import os
 import threading
 import winreg
+from typing import Any, Callable, List, Optional, Tuple
 
 user32 = ctypes.windll.user32
 winmm = ctypes.windll.winmm
@@ -26,6 +27,8 @@ WHDR_DONE = 0x00000001
 
 
 class WAVEFORMATEX(ctypes.Structure):
+    """Структура Win32 WAVEFORMATEX с параметрами аудиоформата."""
+
     _fields_ = [
         ("wFormatTag", wt.WORD),
         ("nChannels", wt.WORD),
@@ -38,6 +41,8 @@ class WAVEFORMATEX(ctypes.Structure):
 
 
 class WAVEHDR(ctypes.Structure):
+    """Структура Win32 WAVEHDR — заголовок буфера записи winmm."""
+
     _fields_ = [
         ("lpData", ctypes.c_void_p),
         ("dwBufferLength", wt.DWORD),
@@ -70,6 +75,8 @@ winmm.waveInClose.restype = wt.UINT
 
 
 class WAVEINCAPSW(ctypes.Structure):
+    """Структура Win32 WAVEINCAPSW с возможностями устройства ввода."""
+
     _fields_ = [
         ("wMid", wt.WORD),
         ("wPid", wt.WORD),
@@ -87,7 +94,12 @@ winmm.waveInGetDevCapsW.argtypes = [ctypes.c_size_t, ctypes.POINTER(WAVEINCAPSW)
 winmm.waveInGetDevCapsW.restype = wt.UINT
 
 
-def list_input_devices():
+def list_input_devices() -> List[Tuple[int, str]]:
+    """Перечисляет устройства ввода звука Windows.
+
+    Returns:
+        Список пар (индекс устройства, имя устройства).
+    """
     devices = []
     try:
         count = winmm.waveInGetNumDevs()
@@ -101,6 +113,8 @@ def list_input_devices():
 
 
 class MONITORINFO(ctypes.Structure):
+    """Структура Win32 MONITORINFO с геометрией монитора."""
+
     _fields_ = [
         ("cbSize", wt.DWORD),
         ("rcMonitor", wt.RECT),
@@ -116,8 +130,12 @@ user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.POINTER(MONITORINFO)]
 user32.GetMonitorInfoW.restype = wt.BOOL
 
 
-def get_monitor_work_areas():
-    """Список рабочих областей мониторов: [(x, y, w, h, is_primary), ...]."""
+def get_monitor_work_areas() -> List[Tuple[int, int, int, int, bool]]:
+    """Список рабочих областей мониторов: [(x, y, w, h, is_primary), ...].
+
+    Returns:
+        Список кортежей с координатами, размерами и признаком основного монитора.
+    """
     monitors = []
 
     def callback(hmonitor, _hdc, _rect, _lparam):
@@ -139,8 +157,12 @@ def get_monitor_work_areas():
     return monitors
 
 
-def get_secondary_work_area():
-    """Рабочая область дополнительного монитора (если он есть), иначе None."""
+def get_secondary_work_area() -> Optional[Tuple[int, int, int, int]]:
+    """Рабочая область дополнительного монитора (если он есть), иначе None.
+
+    Returns:
+        Кортеж (x, y, w, h) дополнительного монитора или None.
+    """
     monitors = get_monitor_work_areas()
     secondary = [item for item in monitors if not item[4]]
     if secondary:
@@ -148,9 +170,16 @@ def get_secondary_work_area():
     return None
 
 
-def set_autostart(enabled, command, name="TypeMini"):
-    key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
+def set_autostart(enabled: bool, command: str, name: str = "TypeMini") -> None:
+    """Включает или отключает автозапуск приложения через ключ реестра Run.
+
+    Args:
+        enabled: True для включения автозапуска, False для отключения.
+        command: Командная строка автозапуска.
+        name: Имя значения в реестре.
+    """
+    reg_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, reg_path, 0, winreg.KEY_SET_VALUE) as key:
         if enabled:
             winreg.SetValueEx(key, name, 0, winreg.REG_SZ, command)
         else:
@@ -160,10 +189,18 @@ def set_autostart(enabled, command, name="TypeMini"):
                 pass
 
 
-def is_autostart_enabled(name="TypeMini"):
-    key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+def is_autostart_enabled(name: str = "TypeMini") -> bool:
+    """Проверяет, включён ли автозапуск приложения.
+
+    Args:
+        name: Имя значения в реестре.
+
+    Returns:
+        True, если автозапуск включён, иначе False.
+    """
+    reg_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
     try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_READ) as key:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, reg_path, 0, winreg.KEY_READ) as key:
             value, _ = winreg.QueryValueEx(key, name)
             return bool(value)
     except OSError:
@@ -188,7 +225,7 @@ user32.keybd_event.restype = None
 class MicRecorder:
     """Запись с микрофона в PCM 16 кГц, 16 бит, моно через winmm.waveIn."""
 
-    def __init__(self, device_id=None):
+    def __init__(self, device_id: Optional[int] = None) -> None:
         self.device_id = WAVE_MAPPER if device_id is None else int(device_id)
         self._handle = None
         self._callback = None
@@ -206,7 +243,8 @@ class MicRecorder:
             winmm.waveInAddBuffer(hwi, ctypes.cast(param1, ctypes.POINTER(WAVEHDR)), ctypes.sizeof(WAVEHDR))
         return 0
 
-    def start(self):
+    def start(self) -> None:
+        """Запускает запись с микрофона."""
         if self._handle:
             raise RuntimeError("запись уже идёт")
         fmt = WAVEFORMATEX()
@@ -245,7 +283,12 @@ class MicRecorder:
             self.stop()
             raise OSError("waveInStart failed")
 
-    def stop(self):
+    def stop(self) -> bytes:
+        """Останавливает запись и возвращает записанные PCM-данные.
+
+        Returns:
+            Байты записанного PCM-потока (пустые, если запись не шла).
+        """
         if not self._handle:
             return b""
         self._active = False
@@ -269,7 +312,12 @@ class MicRecorder:
 class GlobalHotkey(threading.Thread):
     """Глобальная горячая клавиша через RegisterHotKey в отдельном потоке."""
 
-    def __init__(self, callback, modifiers=MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, vk=0x20):
+    def __init__(
+        self,
+        callback: Callable[[], Any],
+        modifiers: int = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+        vk: int = 0x20,
+    ) -> None:
         super().__init__(daemon=True)
         self.callback = callback
         self.modifiers = modifiers
@@ -278,7 +326,8 @@ class GlobalHotkey(threading.Thread):
         self.failed = threading.Event()
         self.hwnd = None
 
-    def run(self):
+    def run(self) -> None:
+        """Потоковая функция: регистрирует горячую клавишу и обслуживает цикл сообщений."""
         self.hwnd = user32.CreateWindowExW(0, "STATIC", "type-mini-hotkey", 0, 0, 0, 0, 0, None, None, None, None)
         if not self.hwnd:
             self.failed.set()
@@ -301,27 +350,33 @@ class GlobalHotkey(threading.Thread):
         user32.DestroyWindow(self.hwnd)
         self.hwnd = None
 
-    def simulate(self):
+    def simulate(self) -> None:
+        """Имитирует срабатывание зарегистрированной горячей клавиши."""
         if self.hwnd:
             user32.PostMessageW(self.hwnd, WM_HOTKEY, 1, 0)
 
-    def stop(self):
+    def stop(self) -> None:
+        """Останавливает поток и снимает регистрацию горячей клавиши."""
         if self.hwnd:
             user32.PostMessageW(self.hwnd, WM_QUIT_MSG, 0, 0)
 
 
-def send_ctrl_v():
+def send_ctrl_v() -> None:
+    """Отправляет синтетическое нажатие Ctrl+V в активное окно."""
     user32.keybd_event(0x11, 0, 0, 0)
     user32.keybd_event(0x56, 0, 0, 0)
     user32.keybd_event(0x56, 0, 2, 0)
     user32.keybd_event(0x11, 0, 2, 0)
 
 
-def modifiers_currently_down():
+def modifiers_currently_down() -> bool:
     """True, если физически зажаты Ctrl, Alt, Shift или Win.
 
     Нужно перед синтетическим Ctrl+V: если пользователь ещё удерживает
     горячую клавишу (режим «Удерживать»), Ctrl+V придёт как Ctrl+Alt+V.
+
+    Returns:
+        True, если зажат хотя бы один из модификаторов, иначе False.
     """
     try:
         for vk in (0x11, 0x12, 0x10, 0x5B, 0x5C):
@@ -342,6 +397,8 @@ WM_QUIT = 0x0012
 
 
 class KBDLLHOOKSTRUCT(ctypes.Structure):
+    """Структура Win32 KBDLLHOOKSTRUCT с данными события клавиатуры."""
+
     _fields_ = [
         ("vkCode", wt.DWORD), ("scanCode", wt.DWORD), ("flags", wt.DWORD),
         ("time", wt.DWORD), ("dwExtraInfo", ctypes.c_size_t),
@@ -366,7 +423,7 @@ kernel32.GetCurrentThreadId.restype = wt.DWORD
 class GlobalKeyHook(threading.Thread):
     """Низкоуровневый хук клавиатуры: callback('down') при нажатии и callback('up') при отпускании."""
 
-    def __init__(self, callback, modifiers=0, vk=0x20):
+    def __init__(self, callback: Callable[[str], Any], modifiers: int = 0, vk: int = 0x20) -> None:
         super().__init__(daemon=True)
         self.callback = callback
         self.modifiers = modifiers
@@ -407,7 +464,8 @@ class GlobalKeyHook(threading.Thread):
                 pass
         return user32.CallNextHookEx(None, n_code, w_param, l_param)
 
-    def run(self):
+    def run(self) -> None:
+        """Потоковая функция: ставит низкоуровневый хук клавиатуры и обслуживает сообщения."""
         self._thread_id = kernel32.GetCurrentThreadId()
         self._proc = HOOKPROC(self._hook_cb)
         self._hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._proc, kernel32.GetModuleHandleW(None), 0)
@@ -423,7 +481,8 @@ class GlobalKeyHook(threading.Thread):
         user32.UnhookWindowsHookEx(self._hook)
         self._hook = None
 
-    def stop(self):
+    def stop(self) -> None:
+        """Останавливает поток хука клавиатуры."""
         if self._thread_id:
             user32.PostThreadMessageW(self._thread_id, WM_QUIT, 0, 0)
 
@@ -443,10 +502,14 @@ TPM_RIGHTBUTTON = 2
 
 
 class GUID(ctypes.Structure):
+    """Структура Win32 GUID."""
+
     _fields_ = [("Data1", wt.DWORD), ("Data2", wt.WORD), ("Data3", wt.WORD), ("Data4", ctypes.c_ubyte * 8)]
 
 
 class NOTIFYICONDATAW(ctypes.Structure):
+    """Структура Win32 NOTIFYICONDATAW для иконки в системном трее."""
+
     _fields_ = [
         ("cbSize", wt.DWORD), ("hWnd", wt.HWND), ("uID", wt.UINT), ("uFlags", wt.UINT),
         ("uCallbackMessage", wt.UINT), ("hIcon", wt.HICON), ("szTip", wt.WCHAR * 128),
@@ -460,6 +523,8 @@ WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wt.HWND, wt.UINT, wt.WPARAM, wt.L
 
 
 class WNDCLASSW(ctypes.Structure):
+    """Структура Win32 WNDCLASSW с описанием класса окна."""
+
     _fields_ = [
         ("style", wt.UINT), ("lpfnWndProc", WNDPROC), ("cbClsExtra", ctypes.c_int),
         ("cbWndExtra", ctypes.c_int), ("hInstance", wt.HINSTANCE), ("hIcon", ctypes.c_void_p),
@@ -499,7 +564,7 @@ shell32.Shell_NotifyIconW.restype = wt.BOOL
 class TrayIcon(threading.Thread):
     """Иконка в системном трее; left-click — «show», меню — «show»/«exit»."""
 
-    def __init__(self, callback, tip="Type mini"):
+    def __init__(self, callback: Callable[[str], Any], tip: str = "Type mini") -> None:
         super().__init__(daemon=True)
         self.callback = callback
         self.tip = tip
@@ -534,7 +599,8 @@ class TrayIcon(threading.Thread):
             return 0
         return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
 
-    def run(self):
+    def run(self) -> None:
+        """Потоковая функция: создаёт скрытое окно и иконку в системном трее."""
         instance = kernel32.GetModuleHandleW(None)
         class_name = f"TypeMiniTray{os.getpid()}"
         self._wndproc = WNDPROC(self._wnd_proc)
@@ -582,6 +648,7 @@ class TrayIcon(threading.Thread):
         user32.UnregisterClassW(class_name, instance)
         self.hwnd = None
 
-    def stop(self):
+    def stop(self) -> None:
+        """Останавливает поток трея и удаляет иконку."""
         if self.hwnd:
             user32.PostMessageW(self.hwnd, WM_QUIT_MSG, 0, 0)

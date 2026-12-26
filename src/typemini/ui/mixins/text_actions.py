@@ -7,7 +7,8 @@ from tkinter import filedialog, messagebox
 class TextActionsMixin:
     """Простые действия с полем текста и папкой аудио."""
 
-    def pick_wav(self):
+    def pick_wav(self) -> None:
+        """Открывает диалог выбора WAV-файла и запускает его распознавание."""
         path = filedialog.askopenfilename(
             title="Выберите WAV для распознавания",
             filetypes=[("WAV-файлы", "*.wav"), ("Все файлы", "*.*")],
@@ -21,14 +22,16 @@ class TextActionsMixin:
                 duration = 0
             self.transcribe(path, paste=False, source="wav", audio_path=path, duration_sec=duration)
 
-    def copy_text(self):
+    def copy_text(self) -> None:
+        """Копирует текущий текст из поля ввода в буфер обмена."""
         text = self.text.get("1.0", "end").strip()
         self.root.clipboard_clear()
         self.root.clipboard_append(text)
         self.root.update()
         self.status.config(text="Текст скопирован в буфер обмена")
 
-    def export_current_text(self):
+    def export_current_text(self) -> None:
+        """Сохраняет текущий текст из поля ввода в текстовый файл."""
         text = self.text.get("1.0", "end").strip()
         if not text:
             messagebox.showinfo("Экспорт текста", "Текст пока пуст.")
@@ -47,7 +50,8 @@ class TextActionsMixin:
         except OSError as error:
             messagebox.showerror("Экспорт текста", str(error))
 
-    def clear_audio_files(self):
+    def clear_audio_files(self) -> None:
+        """Удаляет WAV-файлы из папки аудио после подтверждения пользователя."""
         directory = self.audio_var.get().strip() or self.audio_dir
         if not os.path.isdir(directory):
             return

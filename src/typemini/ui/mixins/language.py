@@ -1,4 +1,6 @@
 # Языковые настройки интерфейса, перевод виджетов и всплывающие подсказки.
+from typing import Any
+
 from ...core import i18n
 from ...platform_win import win_utils
 from ..ui_tooltip import TOOLTIPS, ToolTip
@@ -7,7 +9,12 @@ from ..ui_tooltip import TOOLTIPS, ToolTip
 class LanguageMixin:
     """Перевод интерфейса, подсказки и размещение главного окна."""
 
-    def hook_text(self, widget):
+    def hook_text(self, widget: Any) -> None:
+        """Перехватывает изменение текста виджета для перевода через i18n.
+
+        Args:
+            widget: Виджет Tk, для которого нужно перехватить установку текста.
+        """
         if widget is None or getattr(widget, "_text_hooked", False):
             return
         original_config = widget.config
@@ -20,7 +27,12 @@ class LanguageMixin:
         widget.config = config
         widget._text_hooked = True
 
-    def translate_widget_tree(self, container):
+    def translate_widget_tree(self, container: Any) -> None:
+        """Рекурсивно переводит заголовки и тексты виджетов в дереве.
+
+        Args:
+            container: Корневой виджет Tk, с которого начинается обход.
+        """
         if container is None:
             return
         try:
@@ -55,7 +67,8 @@ class LanguageMixin:
                 pass
             self.translate_widget_tree(child)
 
-    def apply_language(self):
+    def apply_language(self) -> None:
+        """Применяет выбранный язык интерфейса ко всем элементам окна."""
         i18n.set_language(self.ui_language)
         self.translate_widget_tree(self.root)
         if hasattr(self, "source_combo"):
@@ -91,20 +104,36 @@ class LanguageMixin:
                 except Exception:
                     pass
 
-    def on_ui_language_changed(self, _event=None):
+    def on_ui_language_changed(self, _event: Any = None) -> None:
+        """Обрабатывает смену языка интерфейса пользователем.
+
+        Args:
+            _event: Событие виджета выбора языка (необязательно).
+        """
         self.ui_language = "en" if self.ui_language_var.get() == "English" else "ru"
         i18n.set_language(self.ui_language)
         self.save_settings()
         self.apply_language()
 
-    def add_tooltip(self, widget, text):
+    def add_tooltip(self, widget: Any, text: str) -> None:
+        """Добавляет всплывающую подсказку к виджету.
+
+        Args:
+            widget: Виджет Tk, к которому добавляется подсказка.
+            text: Текст подсказки.
+        """
         if widget is not None and text:
             try:
                 self.tooltips.append(ToolTip(widget, text))
             except Exception:
                 pass
 
-    def apply_tooltips(self, container):
+    def apply_tooltips(self, container: Any) -> None:
+        """Рекурсивно добавляет подсказки виджетам с известными текстами.
+
+        Args:
+            container: Корневой виджет Tk, с которого начинается обход.
+        """
         try:
             children = container.winfo_children()
         except Exception:
@@ -121,8 +150,16 @@ class LanguageMixin:
                 pass
             self.apply_tooltips(child)
 
-    def place_main_window(self, width, height):
-        """Размещает окно на дополнительном мониторе, если он подключён."""
+    def place_main_window(self, width: int, height: int) -> bool:
+        """Размещает окно на дополнительном мониторе, если он подключён.
+
+        Args:
+            width: Ширина окна в пикселях.
+            height: Высота окна в пикселях.
+
+        Returns:
+            True, если окно размещено на дополнительном мониторе, иначе False.
+        """
         area = win_utils.get_secondary_work_area()
         if area is None:
             self.root.geometry(f"{width}x{height}")

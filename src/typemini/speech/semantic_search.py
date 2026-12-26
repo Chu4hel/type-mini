@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+from typing import Any
 
 import numpy as np
 
@@ -91,18 +92,25 @@ def _lexical_score(query_tokens, text):
 
 
 class SemanticSearchError(RuntimeError):
-    pass
+    """Ошибка локального семантического поиска и загрузки модели эмбеддингов."""
 
 
 class SemanticIndex:
-    def __init__(self, model_dir=None):
+    """Локальный индекс семантического поиска на эмбеддингах MiniLM."""
+
+    def __init__(self, model_dir: str | None = None) -> None:
         self.model_dir = model_dir or os.environ.get("TYPE_EMBEDDING_DIR") or DEFAULT_MODEL_DIR
         self._tokenizer = None
         self._session = None
         self._cache = {}
         self._id_to_vector = {}
 
-    def available(self):
+    def available(self) -> bool:
+        """Проверяет наличие файлов локальной модели эмбеддингов.
+
+        Returns:
+            ``True``, если в папке модели есть ``model.onnx`` и ``tokenizer.json``.
+        """
         return (
             os.path.isfile(os.path.join(self.model_dir, "model.onnx"))
             and os.path.isfile(os.path.join(self.model_dir, "tokenizer.json"))
@@ -131,7 +139,15 @@ class SemanticIndex:
         self._tokenizer = tokenizer
         self._session = session
 
-    def embed(self, texts):
+    def embed(self, texts: list[str]) -> np.ndarray:
+        """Вычисляет нормированные эмбеддинги для списка текстов.
+
+        Args:
+            texts: Список текстов для векторизации.
+
+        Returns:
+            Массив формы ``(len(texts), 384)`` типа ``float32``.
+        """
         self._load()
         if not texts:
             return np.zeros((0, 384), dtype=np.float32)
@@ -157,7 +173,24 @@ class SemanticIndex:
         vectors = vectors / np.clip(norms, 1e-9, None)
         return vectors.astype(np.float32)
 
-    def search(self, query, entries, limit=20, threshold=0.12):
+    def search(
+        self,
+        query: str,
+        entries: list[dict[str, Any]],
+        limit: int = 20,
+        threshold: float = 0.12,
+    ) -> list[tuple[dict[str, Any], float]]:
+        """Ищет наиболее релевантные записи по строке запроса.
+
+        Args:
+            query: Поисковый запрос.
+            entries: Список записей, каждая с текстом в поле ``text``.
+            limit: Максимальное число возвращаемых результатов.
+            threshold: Минимальная итоговая оценка релевантности.
+
+        Returns:
+            Список пар ``(запись, оценка)``, отсортированный по убыванию оценки.
+        """
         query = str(query or "").strip()
         if not query:
             return []

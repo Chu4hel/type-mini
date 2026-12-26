@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+from typing import Any
 
 from ...app_config import BASE_DIR, CREATE_NO_WINDOW, ENGINE, NODE
 from ...speech import model_manager, open_asr
@@ -11,16 +12,16 @@ from ...storage import vocab_store
 class EngineWorkerMixin:
     """Фоновая очередь задач и управление процессом движка."""
 
-    def _submit_job(self, job):
+    def _submit_job(self, job: Any) -> None:
         self._jobs.put(job)
 
-    def _shutdown_worker(self):
+    def _shutdown_worker(self) -> None:
         try:
             self._jobs.put(("shutdown",))
         except Exception:
             pass
 
-    def _type_engine_config(self):
+    def _type_engine_config(self) -> dict[str, Any]:
         return {
             "model_root": self.model_root,
             "llm_enabled": bool(self.llm_var.get()),
@@ -29,13 +30,13 @@ class EngineWorkerMixin:
             "idle_unload_sec": self.idle_unload_sec,
         }
 
-    def _warmup_if_needed(self):
+    def _warmup_if_needed(self) -> None:
         if self.cloud_var.get():
             return
         if self.current_asr_provider() == "type":
             self._submit_job(("warmup", self._type_engine_config()))
 
-    def _engine_info(self):
+    def _engine_info(self) -> dict[str, Any]:
         return {
             "pid": self.proc.pid if self.proc else None,
             "llm": bool(self.llm_active),
@@ -43,7 +44,7 @@ class EngineWorkerMixin:
             "llm_error": self.llm_error,
         }
 
-    def _engine_start_blocking(self, config, progress=None):
+    def _engine_start_blocking(self, config: dict[str, Any], progress: Any = None) -> dict[str, Any]:
         """Запускает движок Type; вызывается только из фонового потока."""
         if self.proc and self.proc.poll() is None:
             return self._engine_info()
@@ -104,12 +105,12 @@ class EngineWorkerMixin:
         self.llm_error = answer.get("llm_error")
         return self._engine_info()
 
-    def _engine_ensure_from_config(self, config):
+    def _engine_ensure_from_config(self, config: dict[str, Any]) -> dict[str, Any]:
         if self.proc and self.proc.poll() is None:
             return self._engine_info()
         return self._engine_start_blocking(config)
 
-    def _engine_stop_blocking(self):
+    def _engine_stop_blocking(self) -> None:
         """Останавливает движок Type и выгружает открытую модель (без обращения к Tk)."""
         open_asr.unload()
         if not self.proc:
@@ -132,7 +133,7 @@ class EngineWorkerMixin:
             except Exception:
                 pass
 
-    def _engine_command_blocking(self, command):
+    def _engine_command_blocking(self, command: dict[str, Any]) -> dict[str, Any]:
         """Отправляет команду движку и ждёт ответ (в фоновом потоке)."""
         request_id = self.next_id
         self.next_id += 1
@@ -140,10 +141,10 @@ class EngineWorkerMixin:
         self.proc.stdin.flush()
         return self._read_result(request_id)
 
-    def _make_download_progress(self, context):
+    def _make_download_progress(self, context: Any) -> Any:
         last = [-1]
 
-        def progress(done, total):
+        def progress(done: int, total: int) -> None:
             percent = int(done * 100 / total) if total else 100
             if percent != last[0] and (percent >= 100 or percent // 5 != last[0] // 5 or last[0] < 0):
                 last[0] = percent
@@ -151,7 +152,7 @@ class EngineWorkerMixin:
 
         return progress
 
-    def _worker_loop(self):
+    def _worker_loop(self) -> None:
         while True:
             job = self._jobs.get()
             if job[0] == "shutdown":
@@ -171,7 +172,7 @@ class EngineWorkerMixin:
             finally:
                 self._worker_busy = False
 
-    def _run_worker_job(self, job):
+    def _run_worker_job(self, job: Any) -> None:
         kind = job[0]
         if kind == "stop":
             self._engine_stop_blocking()
@@ -190,7 +191,7 @@ class EngineWorkerMixin:
         elif kind == "process_text":
             self._worker_process_text(job[1])
 
-    def _worker_transcribe(self, job):
+    def _worker_transcribe(self, job: Any) -> None:
         provider = job["provider"]
         text = ""
         asr_text = ""
@@ -226,7 +227,7 @@ class EngineWorkerMixin:
                     pass
         self.events.put(("transcribe_done", job, text, asr_text, error))
 
-    def _open_transcribe_blocking(self, job):
+    def _open_transcribe_blocking(self, job: Any) -> str:
         config = job["config"]
         model_dir = config.get("model_dir") or self.open_model_dir
         if not open_asr.is_downloaded(model_dir):
@@ -235,7 +236,7 @@ class EngineWorkerMixin:
             open_asr.download_gigaam(model_dir, progress=self._make_download_progress("open"))
         return open_asr.transcribe_wav(model_dir, job["path"])
 
-    def _worker_process_text(self, job):
+    def _worker_process_text(self, job: Any) -> None:
         provider = job["provider"]
         config = job["config"]
         source_text = job["source_text"]
@@ -264,7 +265,8 @@ class EngineWorkerMixin:
             message = str(exc)
         self.events.put(("llm_done", job, improved, kind, message))
 
-    def set_ready_status(self):
+    def set_ready_status(self) -> None:
+        """Обновляет строку состояния после готовности движка."""
         if self.llm_active:
             llm_text = f"LLM вкл ({self.llm_active_model or self.llm_model})"
         else:
@@ -275,8 +277,12 @@ class EngineWorkerMixin:
             text=f"Движок готов (PID {self.proc.pid}) · автовыгрузка через {self.idle_unload_sec} с · {llm_text}"
         )
 
-    def stop_engine(self):
-        """Останавливает движок. Если воркер занят, остановка выполнится после текущей задачи."""
+    def stop_engine(self) -> bool:
+        """Останавливает движок. Если воркер занят, остановка выполнится после текущей задачи.
+
+        Returns:
+            True, если движок остановлен сразу, иначе False (задача поставлена в очередь).
+        """
         self._cancel_open_unload()
         if self._worker_busy or not self._engine_lock.acquire(blocking=False):
             self._submit_job(("stop",))
@@ -289,7 +295,7 @@ class EngineWorkerMixin:
         self.btn_unload.config(state="disabled")
         return True
 
-    def _read_result(self, request_id):
+    def _read_result(self, request_id: int) -> dict[str, Any]:
         while True:
             line = self.proc.stdout.readline()
             if not line:

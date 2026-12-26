@@ -3,12 +3,13 @@ import difflib
 import json
 import os
 import re
+from typing import Any, Dict
 
 APP_DIR = os.path.join(os.environ.get("APPDATA", ""), "TypeMini")
 VOCAB_FILE = os.path.join(APP_DIR, "vocab.json")
 
 
-def _default_data():
+def _default_data() -> Dict[str, Any]:
     return {
         "words": [],
         "replacements": [],
@@ -17,7 +18,12 @@ def _default_data():
     }
 
 
-def load_vocab():
+def load_vocab() -> Dict[str, Any]:
+    """Загружает индивидуальный словарь из файла.
+
+    Returns:
+        Словарь с полями words, replacements, use_replacements и fuzzy_words.
+    """
     data = _default_data()
     try:
         with open(VOCAB_FILE, "r", encoding="utf-8") as file:
@@ -43,7 +49,12 @@ def load_vocab():
     return data
 
 
-def save_vocab(data):
+def save_vocab(data: Dict[str, Any]) -> None:
+    """Сохраняет индивидуальный словарь в файл.
+
+    Args:
+        data: Словарь с полями words, replacements, use_replacements и fuzzy_words.
+    """
     os.makedirs(APP_DIR, exist_ok=True)
     clean = {
         "words": [str(item).strip() for item in data.get("words", []) if str(item).strip()],
@@ -59,14 +70,14 @@ def save_vocab(data):
         json.dump(clean, file, ensure_ascii=False, indent=2)
 
 
-def _word_pattern(word):
+def _word_pattern(word: str) -> re.Pattern:
     escaped = re.escape(word)
     left = r"(?<!\w)" if word[:1].isalnum() else ""
     right = r"(?!\w)" if word[-1:].isalnum() else ""
     return re.compile(left + escaped + right, re.IGNORECASE)
 
 
-def _match_case(original, replacement):
+def _match_case(original: str, replacement: str) -> str:
     if not replacement:
         return replacement
     if original.isupper():
@@ -77,8 +88,16 @@ def _match_case(original, replacement):
     return replacement
 
 
-def apply_corrections(text, data):
-    """Применяет автозамены и (опционально) исправление похожих слов из словаря."""
+def apply_corrections(text: Any, data: Dict[str, Any]) -> Any:
+    """Применяет автозамены и (опционально) исправление похожих слов из словаря.
+
+    Args:
+        text: Исходный текст для обработки.
+        data: Словарь с полями words, replacements, use_replacements и fuzzy_words.
+
+    Returns:
+        Текст после применения автозамен и исправлений.
+    """
     if not isinstance(text, str) or not text:
         return text
     if data.get("use_replacements", True):

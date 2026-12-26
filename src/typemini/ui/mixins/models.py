@@ -3,6 +3,7 @@ import os
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox
+from typing import Any
 
 from ...core import i18n
 from ...platform_win import win_utils
@@ -12,20 +13,21 @@ from ...speech import model_manager, open_asr
 class ModelsMixin:
     """Управление моделями из интерфейса: диалог, загрузки, перенос папки."""
 
-    def _model_spec(self, model_id):
+    def _model_spec(self, model_id: str) -> Any:
         if model_id == open_asr.MODEL_ID:
             return open_asr.MODEL_SPEC
         return model_manager.MODELS.get(model_id)
 
-    def _all_model_ids(self):
+    def _all_model_ids(self) -> list[str]:
         return list(model_manager.MODELS.keys()) + [open_asr.MODEL_ID]
 
-    def _model_status(self, model_id):
+    def _model_status(self, model_id: str) -> Any:
         if model_id == open_asr.MODEL_ID:
             return open_asr.status(self.open_model_dir)
         return model_manager.model_status(self.model_root, model_id)
 
-    def pick_model_folder(self):
+    def pick_model_folder(self) -> None:
+        """Открывает диалог выбора папки моделей и применяет выбранный путь."""
         initial = self.model_root if os.path.isdir(self.model_root) else os.path.expanduser("~")
         path = filedialog.askdirectory(title="Выберите папку с моделью", initialdir=initial)
         if not path:
@@ -44,7 +46,7 @@ class ModelsMixin:
             self.refresh_models_dialog()
         self.status.config(text="Папка модели изменена — движок загрузит её при следующем запуске")
 
-    def _set_move_buttons_state(self, state):
+    def _set_move_buttons_state(self, state: str) -> None:
         alive = []
         for button in self._move_buttons:
             try:
@@ -55,7 +57,7 @@ class ModelsMixin:
                 pass
         self._move_buttons = alive
 
-    def move_models_to_new_folder(self):
+    def move_models_to_new_folder(self) -> None:
         """Переносит скачанные модели в новую папку и переключает на неё настройку."""
         if self._moving_models:
             return
@@ -123,9 +125,9 @@ class ModelsMixin:
         self.status.config(text="Переношу модели… 0%")
         source_root = self.model_root
 
-        def worker():
+        def worker() -> None:
             try:
-                def progress(done, total):
+                def progress(done: int, total: int) -> None:
                     self.events.put(("move_progress", done, total))
                 result = model_manager.move_models(source_root, new_root, extra=extra, progress=progress)
                 self.events.put(("move_done", True, "", result))
@@ -134,7 +136,7 @@ class ModelsMixin:
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _handle_move_event(self, event):
+    def _handle_move_event(self, event: Any) -> None:
         kind = event[0]
         if kind == "move_progress":
             _, done, total = event
@@ -166,7 +168,8 @@ class ModelsMixin:
         if warnings:
             messagebox.showwarning("Перенос моделей", "\n".join(warnings))
 
-    def open_models_dialog(self):
+    def open_models_dialog(self) -> None:
+        """Открывает диалог управления моделями или поднимает уже открытый."""
         if self.model_dialog is not None and self.model_dialog.winfo_exists():
             self.model_dialog.lift()
             self.refresh_models_dialog()
@@ -213,7 +216,8 @@ class ModelsMixin:
         self.apply_tooltips(window)
         self.refresh_models_dialog()
 
-    def close_models_dialog(self):
+    def close_models_dialog(self) -> None:
+        """Закрывает диалог управления моделями и сбрасывает ссылки на его виджеты."""
         if self.model_dialog is not None:
             try:
                 self.model_dialog.destroy()
@@ -222,7 +226,8 @@ class ModelsMixin:
         self.model_dialog = None
         self.model_folder_label = None
 
-    def refresh_models_dialog(self):
+    def refresh_models_dialog(self) -> None:
+        """Обновляет статусы моделей и состояние кнопок в диалоге управления моделями."""
         if self.model_dialog is None or not self.model_dialog.winfo_exists():
             return
         if self.model_folder_label is not None and self.model_folder_label.winfo_exists():
@@ -252,7 +257,12 @@ class ModelsMixin:
                     var.set(i18n.tr("не скачана"))
                 button.config(state="normal")
 
-    def start_model_download(self, model_id):
+    def start_model_download(self, model_id: str) -> None:
+        """Запускает скачивание модели в фоновом потоке.
+
+        Args:
+            model_id: Идентификатор модели для загрузки.
+        """
         if model_id in self._model_downloading:
             return
         if self._model_spec(model_id) is None:
@@ -260,9 +270,9 @@ class ModelsMixin:
         self._model_downloading.add(model_id)
         self.refresh_models_dialog()
 
-        def worker():
+        def worker() -> None:
             try:
-                def progress(done, total):
+                def progress(done: int, total: int) -> None:
                     self.events.put(("model_progress", model_id, done, total))
                 if model_id == open_asr.MODEL_ID:
                     open_asr.download_gigaam(self.open_model_dir, progress)
@@ -274,7 +284,7 @@ class ModelsMixin:
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _handle_model_event(self, event):
+    def _handle_model_event(self, event: Any) -> None:
         kind = event[0]
         if kind == "model_progress":
             _, model_id, done, total = event

@@ -2,6 +2,7 @@
 import os
 import queue
 import threading
+from typing import Any
 
 from ..app_config import DEFAULT_MODEL_ROOT, HOTKEY_SPEC, IDLE_UNLOAD_SEC
 from ..core import i18n
@@ -11,8 +12,13 @@ from ..storage import history_store as history
 from ..storage import vocab_store
 
 
-def init_app_state(app, root):
-    """Заполняет начальное состояние MiniTypeUI из settings.json и значений по умолчанию."""
+def init_app_state(app: Any, root: Any) -> None:
+    """Заполняет начальное состояние MiniTypeUI из settings.json и значений по умолчанию.
+
+    Args:
+        app: Экземпляр MiniTypeUI, чьё состояние инициализируется.
+        root: Корневое окно Tkinter.
+    """
     app.root = root
     app.proc = None
     app.next_id = 1

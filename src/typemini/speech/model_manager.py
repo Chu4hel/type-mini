@@ -6,13 +6,20 @@ import os
 import shutil
 import urllib.error
 import urllib.request
+from typing import Any, Callable
 
 RELEASE_ID = "type.v1.019.20260917"
 DEFAULT_ADDON = r"E:\program\type\resources\bin\gigatype_runtime.node"
 CDN = "https://obs.ru-moscow-1.hc.sbercloud.ru/d-ssdev-crowd/function_descriptions/gigatype-models"
 
 
-def default_addon_path():
+def default_addon_path() -> str:
+    """Возвращает путь к встроенному аддону GigaType.
+
+    Returns:
+        Путь к файлу ``gigatype_runtime.node``; если ничего не найдено,
+        возвращается путь по умолчанию в Program Files.
+    """
     candidates = [
         os.environ.get("GIGATYPE_ADDON"),
         os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Type", "resources", "bin", "gigatype_runtime.node"),
@@ -49,7 +56,13 @@ MODELS = {
 }
 
 
-def bundled_model_root():
+def bundled_model_root() -> str:
+    """Возвращает папку со встроенными файлами моделей GigaType.
+
+    Returns:
+        Путь из переменной окружения ``GIGATYPE_BUNDLED_MODEL_ROOT``
+        или папку ``gigatype-model`` рядом с аддоном.
+    """
     override = os.environ.get("GIGATYPE_BUNDLED_MODEL_ROOT")
     if override:
         return override
@@ -58,11 +71,29 @@ def bundled_model_root():
     return os.path.join(resources, "gigatype-model")
 
 
-def model_directory(model_root, model_id):
+def model_directory(model_root: str, model_id: str) -> str:
+    """Возвращает папку конкретной модели внутри корня моделей.
+
+    Args:
+        model_root: Корневая папка моделей.
+        model_id: Идентификатор модели из :data:`MODELS`.
+
+    Returns:
+        Путь к папке модели.
+    """
     return os.path.join(model_root, MODELS[model_id]["directory"])
 
 
-def model_path(model_root, model_id):
+def model_path(model_root: str, model_id: str) -> str:
+    """Возвращает путь к архиву модели.
+
+    Args:
+        model_root: Корневая папка моделей.
+        model_id: Идентификатор модели из :data:`MODELS`.
+
+    Returns:
+        Путь к файлу ``model.tar`` модели.
+    """
     return os.path.join(model_directory(model_root, model_id), "model.tar")
 
 
@@ -77,8 +108,18 @@ def _write_if_changed(path, text):
         file.write(text)
 
 
-def ensure_layout(model_root):
-    """Создаёт/обновляет раскладку model-cache в выбранной папке, как оригинал."""
+def ensure_layout(model_root: str) -> str:
+    """Создаёт/обновляет раскладку model-cache в выбранной папке, как оригинал.
+
+    Args:
+        model_root: Корневая папка моделей.
+
+    Returns:
+        Корневая папка моделей после создания раскладки.
+
+    Raises:
+        RuntimeError: Если не найден встроенный движок GigaType.
+    """
     bundled = bundled_model_root()
     bundled_meta_path = os.path.join(bundled, "meta.json")
     if not os.path.isfile(os.path.join(bundled, "core.tar")):
@@ -118,8 +159,16 @@ def _normalized_path(path):
     return os.path.normcase(os.path.abspath(path))
 
 
-def is_subpath(child, parent):
-    """Return True when ``child`` is located inside ``parent`` (or equals it)."""
+def is_subpath(child: str, parent: str) -> bool:
+    """Проверяет, находится ли путь ``child`` внутри ``parent`` (или совпадает с ним).
+
+    Args:
+        child: Проверяемый путь.
+        parent: Предполагаемая родительская папка.
+
+    Returns:
+        ``True``, если ``child`` расположен внутри ``parent`` или совпадает с ним.
+    """
     child_norm = _normalized_path(child)
     parent_norm = _normalized_path(parent)
     try:
@@ -148,8 +197,15 @@ def _has_payload(directory, ignore=("meta.json",)):
     return False
 
 
-def available_model_ids(model_root):
-    """Return ids of GigaType LLM models that have files in ``model_root``."""
+def available_model_ids(model_root: str) -> list[str]:
+    """Возвращает идентификаторы моделей GigaType, файлы которых есть в ``model_root``.
+
+    Args:
+        model_root: Корневая папка моделей.
+
+    Returns:
+        Список идентификаторов скачанных моделей.
+    """
     return [model_id for model_id in MODELS if _has_payload(model_directory(model_root, model_id))]
 
 
@@ -189,8 +245,17 @@ def _collect_move_items(source_root, dest_root, extra=None):
     return items
 
 
-def move_conflicts(source_root, dest_root, extra=None):
-    """Return labels of models that already exist in ``dest_root``."""
+def move_conflicts(source_root: str, dest_root: str, extra: Any = None) -> list[str]:
+    """Возвращает названия моделей, которые уже есть в ``dest_root``.
+
+    Args:
+        source_root: Текущая папка моделей.
+        dest_root: Новая папка моделей.
+        extra: Необязательный список дополнительных папок моделей.
+
+    Returns:
+        Список названий конфликтующих моделей.
+    """
     conflicts = []
     for item in _collect_move_items(source_root, dest_root, extra):
         if item["source"] is None:
@@ -200,30 +265,37 @@ def move_conflicts(source_root, dest_root, extra=None):
     return conflicts
 
 
-def move_models(source_root, dest_root, extra=None, progress=None):
-    """Move downloaded models to a new model folder and prepare its layout.
+def move_models(
+    source_root: str,
+    dest_root: str,
+    extra: Any = None,
+    progress: Callable[[int, int], None] | None = None,
+) -> dict[str, Any]:
+    """Переносит скачанные модели в новую папку и готовит её раскладку.
 
-    Every model directory is copied to ``dest_root`` with progress reporting
-    and a size check, the layout is created in the new folder, and only then
-    are the old source directories removed. On a copy error the destination is
-    rolled back and the source stays intact.
+    Каждая папка модели копируется в ``dest_root`` с отчётом о прогрессе и
+    проверкой размера, затем в новой папке создаётся раскладка, и только после
+    этого удаляются старые каталоги. При ошибке копирования изменения в папке
+    назначения откатываются, а исходные файлы остаются нетронутыми.
 
     Args:
-        source_root: Current model folder.
-        dest_root: New model folder.
-        extra: Optional iterable of dicts ``{"id", "label", "source", "dest"}``
-            describing additional model folders (for example the open GigaAM
-            model). An entry whose source and destination match is left in place.
-        progress: Optional callback ``progress(done_bytes, total_bytes)``.
+        source_root: Текущая папка моделей.
+        dest_root: Новая папка моделей.
+        extra: Необязательный список словарей ``{"id", "label", "source", "dest"}``
+            с дополнительными папками моделей (например, открытой моделью GigaAM).
+            Запись, у которой источник и назначение совпадают, остаётся на месте.
+        progress: Необязательный колбэк ``progress(done_bytes, total_bytes)``.
 
     Returns:
-        Summary dict with ``dest_root``, ``items`` (id, label, dest), ``bytes``
-        moved and ``warnings`` (for example, old files that could not be removed).
+        Словарь-сводка с полями ``dest_root``, ``items`` (id, label, dest),
+        ``bytes`` (объём перенесённых данных) и ``warnings`` (например, старые
+        файлы, которые не удалось удалить).
 
     Raises:
-        ValueError: If the destination equals or lies inside the source folder
-            or already contains one of the models.
-        OSError: If copying or layout creation fails; the destination is rolled back.
+        ValueError: Если папка назначения совпадает с исходной или лежит внутри
+            неё либо уже содержит одну из моделей.
+        OSError: Если копирование или создание раскладки не удалось; изменения
+            в папке назначения откатываются.
     """
     source_root = os.path.abspath(source_root)
     dest_root = os.path.abspath(dest_root)
@@ -320,7 +392,16 @@ def move_models(source_root, dest_root, extra=None, progress=None):
     }
 
 
-def is_model_downloaded(model_root, model_id):
+def is_model_downloaded(model_root: str, model_id: str) -> bool:
+    """Проверяет, скачана ли модель целиком.
+
+    Args:
+        model_root: Корневая папка моделей.
+        model_id: Идентификатор модели из :data:`MODELS`.
+
+    Returns:
+        ``True``, если файл модели существует и его размер совпадает с ожидаемым.
+    """
     spec = MODELS.get(model_id)
     if not spec:
         return False
@@ -331,7 +412,16 @@ def is_model_downloaded(model_root, model_id):
         return False
 
 
-def model_status(model_root, model_id):
+def model_status(model_root: str, model_id: str) -> dict[str, Any] | None:
+    """Возвращает состояние модели для диалога управления моделями.
+
+    Args:
+        model_root: Корневая папка моделей.
+        model_id: Идентификатор модели из :data:`MODELS`.
+
+    Returns:
+        Словарь с параметрами модели или ``None``, если модель неизвестна.
+    """
     spec = MODELS.get(model_id)
     if not spec:
         return None
@@ -352,7 +442,28 @@ def model_status(model_root, model_id):
     }
 
 
-def download_model(model_id, model_root, progress=None, cancel_event=None):
+def download_model(
+    model_id: str,
+    model_root: str,
+    progress: Callable[[int, int], None] | None = None,
+    cancel_event: Any = None,
+) -> str:
+    """Скачивает архив модели с сервера с поддержкой докачки и проверкой SHA-256.
+
+    Args:
+        model_id: Идентификатор модели из :data:`MODELS`.
+        model_root: Корневая папка моделей.
+        progress: Необязательный колбэк ``progress(done_bytes, total_bytes)``.
+        cancel_event: Необязательный объект с методом ``is_set()`` для отмены загрузки.
+
+    Returns:
+        Путь к скачанному архиву модели.
+
+    Raises:
+        ValueError: Если модель с указанным идентификатором неизвестна.
+        RuntimeError: При ошибках HTTP, неполной загрузке или несовпадении
+            контрольной суммы.
+    """
     spec = MODELS.get(model_id)
     if not spec:
         raise ValueError("неизвестная модель: " + str(model_id))

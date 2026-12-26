@@ -22,7 +22,7 @@ import threading
 import urllib.error
 import urllib.request
 import wave
-from typing import Callable
+from typing import Any, Callable
 
 import numpy as np
 
@@ -260,7 +260,7 @@ def _download_file(
 def download_gigaam(
     dest_dir: str,
     progress: Callable[[int, int], None] | None = None,
-    cancel_event=None,
+    cancel_event: Any = None,
 ) -> str:
     """Download the open GigaAM v4 ONNX model from Hugging Face.
 

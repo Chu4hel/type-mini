@@ -5,6 +5,7 @@ import os
 import urllib.error
 import urllib.request
 from tkinter import messagebox
+from typing import Any
 
 from ...speech import open_asr
 from ...storage import history_store as history
@@ -14,7 +15,16 @@ from ...storage import vocab_store
 class TranscriptionMixin:
     """Запуск распознавания и применение текста, облачный API и OpenAI-совместимая LLM."""
 
-    def transcribe_cloud(self, path, config=None):
+    def transcribe_cloud(self, path: str, config: dict[str, Any] | None = None) -> str:
+        """Распознаёт аудиофайл через облачный OpenAI-совместимый API.
+
+        Args:
+            path: Путь к аудиофайлу для отправки.
+            config: Настройки облачного API (base_url, model, language, api_key).
+
+        Returns:
+            Распознанный текст.
+        """
         if config is None:
             config = {
                 "base_url": self.cloud_url_var.get().strip() or "https://api.openai.com/v1",
@@ -66,10 +76,18 @@ class TranscriptionMixin:
             raise RuntimeError("в ответе облачного API нет поля text")
         return text
 
-    def apply_vocab(self, text):
+    def apply_vocab(self, text: str) -> str:
+        """Применяет пользовательский словарь и автозамены к тексту.
+
+        Args:
+            text: Исходный текст.
+
+        Returns:
+            Текст после применения словаря.
+        """
         return vocab_store.apply_corrections(text, self.vocab)
 
-    def _apply_transcription(self, text, asr_text, paste, source, audio_path, duration_sec):
+    def _apply_transcription(self, text: str, asr_text: str, paste: bool, source: str, audio_path: str, duration_sec: float) -> None:
         text = self.apply_vocab(text)
         self.text.delete("1.0", "end")
         self.text.insert("1.0", text)
@@ -84,8 +102,17 @@ class TranscriptionMixin:
         if paste and text:
             self.paste_text(text)
 
-    def transcribe(self, path, paste=False, source="wav", audio_path="", duration_sec=0, cleanup_path=""):
-        """Ставит распознавание в очередь фонового воркера и сразу возвращает управление."""
+    def transcribe(self, path: str, paste: bool = False, source: str = "wav", audio_path: str = "", duration_sec: float = 0, cleanup_path: str = "") -> None:
+        """Ставит распознавание в очередь фонового воркера и сразу возвращает управление.
+
+        Args:
+            path: Путь к аудиофайлу для распознавания.
+            paste: Вставлять ли распознанный текст в активное окно.
+            source: Источник записи (wav, meeting и т.п.).
+            audio_path: Путь к сохранённой записи аудио для истории.
+            duration_sec: Длительность записи в секундах.
+            cleanup_path: Путь к временному файлу, удаляемому после распознавания.
+        """
         self._cancel_open_unload()
         if self.cloud_var.get():
             provider = "cloud"
@@ -127,12 +154,12 @@ class TranscriptionMixin:
             self.root.update_idletasks()
         self._submit_job(("transcribe", job))
 
-    def _schedule_open_unload(self):
+    def _schedule_open_unload(self) -> None:
         self._cancel_open_unload()
         delay_ms = max(5, int(self.idle_unload_sec)) * 1000
         self._open_unload_after_id = self.root.after(delay_ms, self._idle_unload_open)
 
-    def _cancel_open_unload(self):
+    def _cancel_open_unload(self) -> None:
         if self._open_unload_after_id is not None:
             try:
                 self.root.after_cancel(self._open_unload_after_id)
@@ -140,7 +167,7 @@ class TranscriptionMixin:
                 pass
             self._open_unload_after_id = None
 
-    def _idle_unload_open(self):
+    def _idle_unload_open(self) -> None:
         self._open_unload_after_id = None
         if self.current_asr_provider() != "open":
             return
@@ -151,12 +178,20 @@ class TranscriptionMixin:
         self.btn_unload.config(state="disabled")
         self.status.config(text="Движок выгружен автоматически (простой)")
 
-    def improve_text_openai(self, text):
+    def improve_text_openai(self, text: str) -> str:
+        """Улучшает текст через локальную OpenAI-совместимую LLM.
+
+        Args:
+            text: Исходный текст для улучшения.
+
+        Returns:
+            Улучшенный текст.
+        """
         base_url = self.open_llm_url_var.get().strip() or "http://127.0.0.1:11434/v1"
         model = self.open_llm_model_var.get().strip()
         return self._request_openai_improvement(text, base_url, model, self.ui_language)
 
-    def _request_openai_improvement(self, text, base_url, model, language):
+    def _request_openai_improvement(self, text: str, base_url: str, model: str, language: str) -> str:
         if not model:
             raise RuntimeError("не указана модель LLM для OpenAI-совместимого сервера")
         if language == "en":
@@ -200,7 +235,7 @@ class TranscriptionMixin:
             raise RuntimeError("в ответе LLM-сервера нет choices[0].message.content")
         return str(content).strip()
 
-    def _save_improved_text(self, improved, source_text):
+    def _save_improved_text(self, improved: str, source_text: str) -> None:
         self.text.delete("1.0", "end")
         self.text.insert("1.0", improved)
         if improved.strip():
@@ -212,7 +247,8 @@ class TranscriptionMixin:
                     pass
             self.refresh_history_if_open()
 
-    def process_current_text(self):
+    def process_current_text(self) -> None:
+        """Ставит улучшение текущего текста выбранной LLM в очередь воркера."""
         source_text = self.text.get("1.0", "end").strip()
         if not source_text:
             messagebox.showinfo("Улучшение текста", "Сначала распознайте или введите текст.")
