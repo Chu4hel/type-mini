@@ -72,6 +72,7 @@ class EngineEventsMixin:
         if self.recording or self.meeting_recording:
             self.recording = False
             self.meeting_recording = False
+            self._refresh_recording_buttons()
             try:
                 self.stop_audio_capture()
             except Exception:

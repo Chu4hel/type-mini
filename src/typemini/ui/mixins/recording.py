@@ -12,6 +12,7 @@ except ImportError:  # не Windows — звуковые сигналы прос
     winsound = None
 
 from ...audio import wasapi_audio
+from ...core import i18n
 from ...platform_win import win_utils
 from ...storage import history_store as history
 
@@ -65,6 +66,19 @@ class RecordingMixin:
             return system_pcm
         return mic_pcm
 
+    def _refresh_recording_buttons(self) -> None:
+        """Обновляет подписи кнопок диктовки и встречи по состоянию записи."""
+        btn = getattr(self, "btn_dictate", None)
+        if btn is not None:
+            text = "Остановить диктовку" if self.recording else "Начать диктовку"
+            btn._ru_text = text
+            btn.config(text=i18n.tr(text))
+        btn_meeting = getattr(self, "btn_meeting", None)
+        if btn_meeting is not None:
+            text = "Остановить встречу" if self.meeting_recording else "Встреча"
+            btn_meeting._ru_text = text
+            btn_meeting.config(text=i18n.tr(text))
+
     def toggle_meeting(self) -> None:
         """Запускает или останавливает запись встречи с последующей расшифровкой."""
         if self.recording:
@@ -77,12 +91,14 @@ class RecordingMixin:
                 messagebox.showerror("Запись встречи", str(error))
                 return
             self.meeting_recording = True
+            self._refresh_recording_buttons()
             self.play_cue()
             self.status.config(text="● Идёт запись встречи… нажмите «Встреча» ещё раз для остановки")
             self.root.update_idletasks()
             self._warmup_if_needed()
         else:
             self.meeting_recording = False
+            self._refresh_recording_buttons()
             pcm = self.stop_audio_capture()
             self.play_cue()
             if len(pcm) < 1600:
@@ -185,12 +201,14 @@ class RecordingMixin:
                 messagebox.showerror("Запись", str(error))
                 return
             self.recording = True
+            self._refresh_recording_buttons()
             self.play_cue()
             self.status.config(text="● Идёт запись… нажмите горячую клавишу для остановки")
             self.root.update_idletasks()
             self._warmup_if_needed()
         else:
             self.recording = False
+            self._refresh_recording_buttons()
             pcm = self.stop_audio_capture()
             self.play_cue()
             if len(pcm) < 1600:

@@ -100,3 +100,6 @@ def init_app_state(app: Any, root: Any) -> None:
     app.history_scores = {}
     app.semantic_index = semantic_search.SemanticIndex()
     app.tooltips = []
+    app.settings_window = None
+    app.settings_notebook = None
+    app.main_menu = None

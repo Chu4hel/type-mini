@@ -16,7 +16,27 @@ from ...speech import model_manager, open_asr
 
 
 class SettingsMixin:
-    """Действия пользователя в блоке настроек главного окна."""
+    """Действия пользователя в окне настроек и настройки оболочки."""
+
+    def open_settings(self) -> None:
+        """Показывает окно настроек, создавая его при необходимости."""
+        window = getattr(self, "settings_window", None)
+        if window is None or not window.winfo_exists():
+            from ..settings_window import build_settings_window
+            build_settings_window(self)
+            window = self.settings_window
+        window.deiconify()
+        window.lift()
+        window.focus_force()
+
+    def close_settings(self) -> None:
+        """Скрывает окно настроек, сохраняя его виджеты и введённые значения."""
+        window = getattr(self, "settings_window", None)
+        if window is not None:
+            try:
+                window.withdraw()
+            except Exception:
+                pass
 
     def _int_setting(self, key: str, default: int, minimum: int = 0) -> int:
         try:

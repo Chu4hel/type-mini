@@ -71,6 +71,9 @@ class LanguageMixin:
         """Применяет выбранный язык интерфейса ко всем элементам окна."""
         i18n.set_language(self.ui_language)
         self.translate_widget_tree(self.root)
+        if hasattr(self, "main_menu"):
+            self.translate_menu(self.main_menu)
+        self._translate_settings_tabs()
         if hasattr(self, "source_combo"):
             labels = [i18n.tr(value) for value in self.source_labels.values()]
             self.source_combo["values"] = labels
@@ -96,13 +99,70 @@ class LanguageMixin:
             self.refresh_mics()
         if hasattr(self, "output_combo"):
             self.refresh_output_devices()
-        for window in (self.history_window, self.model_dialog, self.calendar_window, self.vocab_window, self.first_run_dialog):
+        for window in (
+            self.history_window,
+            self.model_dialog,
+            self.calendar_window,
+            self.vocab_window,
+            self.first_run_dialog,
+            getattr(self, "settings_window", None),
+        ):
             if window is not None:
                 try:
                     if window.winfo_exists():
                         self.translate_widget_tree(window)
                 except Exception:
                     pass
+
+    def translate_menu(self, menu: Any) -> None:
+        """Переводит подписи пунктов меню Tk на текущий язык.
+
+        Args:
+            menu: Объект меню Tk для перевода.
+        """
+        if menu is None:
+            return
+        try:
+            end = menu.index("end")
+        except Exception:
+            return
+        if end is None:
+            return
+        ru_labels = getattr(menu, "_ru_labels", None)
+        if not isinstance(ru_labels, dict):
+            ru_labels = {}
+            menu._ru_labels = ru_labels
+        for index in range(end + 1):
+            try:
+                entry_type = menu.type(index)
+                if entry_type in ("command", "cascade", "checkbutton", "radiobutton"):
+                    current = str(menu.entrycget(index, "label"))
+                    if index not in ru_labels:
+                        ru_labels[index] = current
+                    translated = i18n.tr(ru_labels[index])
+                    if translated != current:
+                        menu.entryconfigure(index, label=translated)
+                    if entry_type == "cascade":
+                        submenu_name = menu.entrycget(index, "menu")
+                        if submenu_name:
+                            self.translate_menu(menu.nametowidget(submenu_name))
+            except Exception:
+                pass
+
+    def _translate_settings_tabs(self) -> None:
+        """Переводит подписи вкладок окна настроек."""
+        notebook = getattr(self, "settings_notebook", None)
+        if notebook is None:
+            return
+        try:
+            tabs = notebook.tabs()
+        except Exception:
+            return
+        for tab_id, label in zip(tabs, ("Основные", "Аудио", "Модели", "LLM и облако")):
+            try:
+                notebook.tab(tab_id, text=i18n.tr(label))
+            except Exception:
+                pass
 
     def on_ui_language_changed(self, _event: Any = None) -> None:
         """Обрабатывает смену языка интерфейса пользователем.
