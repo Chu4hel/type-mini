@@ -76,6 +76,9 @@ def init_app_state(app: Any, root: Any) -> None:
     app._jobs = queue.Queue()
     app._worker_busy = False
     app._engine_lock = threading.Lock()
+    app._engine_queue = None
+    app._engine_reader = None
+    app._processing_text = False
     app._pending_transcripts = 0
     app._paste_pending = []
     app._paste_retry_id = None
@@ -107,3 +110,4 @@ def init_app_state(app: Any, root: Any) -> None:
     app.settings_window = None
     app.settings_notebook = None
     app.main_menu = None
+    app._update_check_running = False

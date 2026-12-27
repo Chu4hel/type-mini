@@ -32,16 +32,23 @@ class ModelsMixin:
         path = filedialog.askdirectory(title="Выберите папку с моделью", initialdir=initial)
         if not path:
             return
+        if self.proc:
+            stopped = self.stop_engine()
+            if stopped is False:
+                messagebox.showwarning("Папка модели", "Дождитесь окончания текущего распознавания или загрузки модели.")
+                return
         self.model_root = path
         self.model_var.set(path)
         self.save_settings()
-        if self.proc:
-            self.stop_engine()
         try:
             model_manager.ensure_layout(self.model_root)
         except Exception as error:
-            messagebox.showerror("Папка модели", str(error))
-            return
+            if self.current_asr_provider() == "open" and "встроенный движок" in str(error):
+                # В открытом режиме без установленного Type раскладка GigaType не нужна.
+                pass
+            else:
+                messagebox.showerror("Папка модели", str(error))
+                return
         if self.model_dialog is not None and self.model_dialog.winfo_exists():
             self.refresh_models_dialog()
         self.status.config(text="Папка модели изменена — движок загрузит её при следующем запуске")
@@ -66,6 +73,9 @@ class ModelsMixin:
             return
         if self.recording or self.meeting_recording:
             messagebox.showwarning("Перенос моделей", "Остановите запись перед переносом моделей.")
+            return
+        if self._worker_busy or self._pending_transcripts:
+            messagebox.showwarning("Перенос моделей", "Дождитесь окончания распознавания перед переносом моделей.")
             return
         llm_ids = model_manager.available_model_ids(self.model_root)
         open_source = self.open_model_dir
@@ -119,7 +129,10 @@ class ModelsMixin:
         ):
             return
         if self.proc:
-            self.stop_engine()
+            stopped = self.stop_engine()
+            if stopped is False:
+                messagebox.showwarning("Перенос моделей", "Дождитесь окончания текущих задач движка.")
+                return
         self._moving_models = True
         self._set_move_buttons_state("disabled")
         self.status.config(text="Переношу модели… 0%")
@@ -157,10 +170,12 @@ class ModelsMixin:
             if item.get("id") == open_asr.MODEL_ID:
                 self.open_model_dir = item["dest"]
         self.save_settings()
+        has_type_models = any(item.get("id") in model_manager.MODELS for item in result.get("items", []))
         try:
             model_manager.ensure_layout(new_root)
         except Exception as layout_error:
-            messagebox.showerror("Папка модели", str(layout_error))
+            if has_type_models or "встроенный движок" not in str(layout_error):
+                messagebox.showerror("Папка модели", str(layout_error))
         if self.model_dialog is not None and self.model_dialog.winfo_exists():
             self.refresh_models_dialog()
         self.status.config(text=f"Модели перенесены в {new_root} ({result.get('bytes', 0) // 1048576} МБ)")
@@ -263,21 +278,26 @@ class ModelsMixin:
         Args:
             model_id: Идентификатор модели для загрузки.
         """
+        if self._moving_models:
+            messagebox.showwarning("Загрузка модели", "Дождитесь окончания переноса моделей.")
+            return
         if model_id in self._model_downloading:
             return
         if self._model_spec(model_id) is None:
             return
         self._model_downloading.add(model_id)
         self.refresh_models_dialog()
+        model_root = self.model_root
+        open_model_dir = self.open_model_dir
 
         def worker() -> None:
             try:
                 def progress(done: int, total: int) -> None:
                     self.events.put(("model_progress", model_id, done, total))
                 if model_id == open_asr.MODEL_ID:
-                    open_asr.download_gigaam(self.open_model_dir, progress)
+                    open_asr.download_gigaam(open_model_dir, progress)
                 else:
-                    model_manager.download_model(model_id, self.model_root, progress)
+                    model_manager.download_model(model_id, model_root, progress)
                 self.events.put(("model_done", model_id, True, ""))
             except Exception as error:
                 self.events.put(("model_done", model_id, False, str(error)))

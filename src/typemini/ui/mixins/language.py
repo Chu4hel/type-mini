@@ -184,6 +184,14 @@ class LanguageMixin:
         """
         if widget is not None and text:
             try:
+                alive = []
+                for tip in self.tooltips:
+                    try:
+                        if tip.widget.winfo_exists():
+                            alive.append(tip)
+                    except Exception:
+                        pass
+                self.tooltips = alive
                 self.tooltips.append(ToolTip(widget, text))
             except Exception:
                 pass

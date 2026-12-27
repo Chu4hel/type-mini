@@ -1,5 +1,6 @@
 # Обработка событий фонового воркера: результаты распознавания, LLM, движка и прогресс загрузок.
 from tkinter import messagebox
+from typing import Any
 
 from ...speech import model_manager, open_asr
 
@@ -7,11 +8,15 @@ from ...speech import model_manager, open_asr
 class EngineEventsMixin:
     """UI-реакции на события воркера движка."""
 
-    def _handle_transcribe_done(self, event):
-        _, job, text, asr_text, error = event
+    def _handle_transcribe_done(self, event: Any) -> None:
+        _, job, text, asr_text, error = event[:5]
+        warning = event[5] if len(event) > 5 else None
         self._pending_transcripts = max(0, self._pending_transcripts - 1)
         provider = job.get("provider")
         if error:
+            if provider == "open":
+                self.btn_unload.config(state="normal")
+                self._schedule_open_unload()
             if not (self.recording or self.meeting_recording):
                 self.status.config(text="Ошибка распознавания")
             messagebox.showerror("Ошибка распознавания", error)
@@ -25,6 +30,8 @@ class EngineEventsMixin:
             self._schedule_open_unload()
         elif provider == "type" and self.proc and self.proc.poll() is None:
             self.btn_unload.config(state="normal")
+        if warning:
+            messagebox.showwarning("LLM", warning)
         if self.recording or self.meeting_recording:
             return
         if provider == "cloud":
@@ -33,10 +40,13 @@ class EngineEventsMixin:
             self.status.config(text="Готово (GigaAM-v4)")
         elif self._pending_transcripts == 0 and self.proc and self.proc.poll() is None:
             self.set_ready_status()
+        elif self._pending_transcripts == 0:
+            self.status.config(text="Движок выгружен")
         else:
             self.status.config(text="Распознаю…")
 
-    def _handle_llm_done(self, event):
+    def _handle_llm_done(self, event: Any) -> None:
+        self._processing_text = False
         _, job, improved, kind, message = event
         if kind == "warning":
             if not (self.recording or self.meeting_recording) and self.proc and self.proc.poll() is None:
@@ -47,6 +57,9 @@ class EngineEventsMixin:
             self.status.config(text="Ошибка LLM")
             messagebox.showerror("Ошибка LLM", message)
             return
+        if improved is None or not str(improved).strip():
+            messagebox.showwarning("Локальная LLM", "LLM вернула пустой ответ — текст не изменён.")
+            return
         self._save_improved_text(improved, job["source_text"])
         if self.recording or self.meeting_recording:
             return
@@ -55,7 +68,7 @@ class EngineEventsMixin:
         elif self.proc and self.proc.poll() is None:
             self.set_ready_status()
 
-    def _handle_engine_ready(self):
+    def _handle_engine_ready(self) -> None:
         self.btn_unload.config(state="normal")
         if self.recording and self.proc:
             self.status.config(
@@ -68,7 +81,7 @@ class EngineEventsMixin:
         elif self.proc and self.proc.poll() is None and self._pending_transcripts == 0:
             self.set_ready_status()
 
-    def _handle_engine_failed(self, message):
+    def _handle_engine_failed(self, message: Any) -> None:
         if self.recording or self.meeting_recording:
             self.recording = False
             self.meeting_recording = False
@@ -80,12 +93,12 @@ class EngineEventsMixin:
         self.status.config(text="Ошибка")
         messagebox.showerror("Движок", message)
 
-    def _handle_engine_stopped(self):
+    def _handle_engine_stopped(self) -> None:
         self.btn_unload.config(state="disabled")
         if not (self.recording or self.meeting_recording):
             self.status.config(text="Движок выгружен")
 
-    def _handle_download_progress(self, event):
+    def _handle_download_progress(self, event: Any) -> None:
         _, context, percent = event
         if context == "open":
             label = open_asr.MODEL_SPEC["label"]

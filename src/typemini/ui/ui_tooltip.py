@@ -1,5 +1,6 @@
 # Всплывающие подсказки для Tkinter-виджетов.
 import tkinter as tk
+from typing import Any
 
 from ..core import i18n
 
@@ -26,11 +27,11 @@ class ToolTip:
         widget.bind("<Leave>", self._hide, add="+")
         widget.bind("<ButtonPress>", self._hide, add="+")
 
-    def _schedule(self, _event=None):
+    def _schedule(self, _event: Any = None) -> None:
         self._cancel()
         self._after_id = self.widget.after(self.delay, self._show)
 
-    def _show(self):
+    def _show(self) -> None:
         self._after_id = None
         if self._tip is not None:
             return
@@ -39,6 +40,7 @@ class ToolTip:
             y = self.widget.winfo_rooty() + self.widget.winfo_height() + 8
         except Exception:
             x, y = 0, 0
+        tip = None
         try:
             tip = tk.Toplevel(self.widget)
             tip.wm_overrideredirect(True)
@@ -52,9 +54,14 @@ class ToolTip:
             label.pack(ipadx=5, ipady=3)
             self._tip = tip
         except Exception:
+            if tip is not None:
+                try:
+                    tip.destroy()
+                except Exception:
+                    pass
             self._tip = None
 
-    def _cancel(self):
+    def _cancel(self) -> None:
         if self._after_id is not None:
             try:
                 self.widget.after_cancel(self._after_id)
@@ -62,7 +69,7 @@ class ToolTip:
                 pass
             self._after_id = None
 
-    def _hide(self, _event=None):
+    def _hide(self, _event: Any = None) -> None:
         self._cancel()
         if self._tip is not None:
             try:
@@ -84,7 +91,7 @@ TOOLTIPS = {
     "Остановить диктовку": "Остановить запись и распознать записанный звук.",
     "Настройки…": "Открыть окно настроек: основные параметры, аудио, модели, LLM и облако.",
     "История": "Открыть историю диктовок и заметок: обычный и семантический поиск, экспорт, удаление, пересоздание файлов заметок.",
-    "Проверить обновления": "Проверить, появилась ли новая версия Type. Обновление не скачивается и не устанавливается автоматически — только уведомление.",
+    "Проверить обновления": "Проверить, появилась ли новая версия TypeMini. Обновление не скачивается и не устанавливается автоматически — только уведомление.",
     "Модели…": "Посмотреть и скачать модели GigaEdit (giga600m — лёгкая, giga3b — точная) и открытую GigaAM-v4 (MIT) в выбранную папку моделей.",
     "Календарь…": "Открыть локальный календарь: файл .ics или ссылка на .ics (например, приватная ссылка Google Календаря). Показывает ближайшие события и позволяет начать запись встречи.",
     "Скрыть в трей": "Спрятать окно в системный трей. Глобальная горячая клавиша продолжит работать, пока процесс запущен.",

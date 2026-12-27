@@ -46,7 +46,13 @@ from .ui.mixins.settings import SettingsMixin
 from .ui.mixins.text_actions import TextActionsMixin
 from .ui.mixins.transcription import TranscriptionMixin
 from .ui.mixins.vocab import VocabMixin
-from .ui.updates import UpdatesMixin, fetch_latest_update, read_seen_version, write_seen_version  # noqa: F401
+from .ui.updates import (  # noqa: F401
+    UpdatesMixin,
+    fetch_latest_update,
+    is_newer_version,
+    read_seen_version,
+    write_seen_version,
+)
 from .platform_win.win_utils import (  # noqa: F401
     MOD_ALT,
     MOD_CONTROL,

@@ -1,12 +1,19 @@
 # Фоновый воркер и процесс движка GigaType: запуск, команды, остановка, очередь задач.
 import json
 import os
+import queue
 import subprocess
+import threading
+import time
 from typing import Any
 
 from ...app_config import BASE_DIR, CREATE_NO_WINDOW, ENGINE, NODE
 from ...speech import model_manager, open_asr
 from ...storage import vocab_store
+
+# Настоящий класс процесса: тесты могут подменять subprocess.Popen на функцию.
+
+_REAL_POPEN = subprocess.Popen
 
 
 class EngineWorkerMixin:
@@ -44,6 +51,75 @@ class EngineWorkerMixin:
             "llm_error": self.llm_error,
         }
 
+    def _start_engine_reader(self, proc: Any) -> None:
+        """Читает stdout движка в отдельном потоке, чтобы ожидание ответа имело таймаут."""
+        lines: queue.Queue = queue.Queue()
+        self._engine_queue = lines
+
+        def reader() -> None:
+            try:
+                while True:
+                    line = proc.stdout.readline()
+                    if not line:
+                        break
+                    lines.put(line)
+            except Exception:
+                pass
+            finally:
+                lines.put(None)
+
+        self._engine_reader = threading.Thread(target=reader, daemon=True)
+        self._engine_reader.start()
+
+    def _next_engine_line(self, proc: Any, timeout: float) -> str:
+        """Возвращает следующую строку stdout движка или пустую строку при EOF."""
+        lines = getattr(self, "_engine_queue", None)
+        if lines is not None and proc is self.proc:
+            try:
+                line = lines.get(timeout=max(0.05, timeout))
+            except queue.Empty:
+                raise RuntimeError("таймаут ожидания ответа движка")
+            return "" if line is None else line
+        if proc is None or proc.stdout is None:
+            return ""
+        return proc.stdout.readline()
+
+    @staticmethod
+    def _close_proc_streams(proc: Any) -> None:
+        """Закрывает потоки реального процесса, не трогая тестовые заглушки."""
+        if not isinstance(proc, _REAL_POPEN):
+            return
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            try:
+                if stream:
+                    stream.close()
+            except Exception:
+                pass
+
+    def _kill_engine_process(self) -> None:
+        """Принудительно завершает процесс движка, если он ещё жив."""
+        proc = self.proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+    def _send_set_idle(self, seconds: int) -> None:
+        """Передаёт движку новый таймаут простоя; при занятом воркере — через очередь."""
+        if self._worker_busy or not self._engine_lock.acquire(blocking=False):
+            self._submit_job(("set_idle", seconds))
+            return
+        try:
+            if self.proc and self.proc.poll() is None and self.proc.stdin:
+                try:
+                    self.proc.stdin.write(json.dumps({"cmd": "set_idle", "id": 0, "seconds": seconds}) + "\n")
+                    self.proc.stdin.flush()
+                except Exception:
+                    pass
+        finally:
+            self._engine_lock.release()
+
     def _engine_start_blocking(self, config: dict[str, Any], progress: Any = None) -> dict[str, Any]:
         """Запускает движок Type; вызывается только из фонового потока."""
         if self.proc and self.proc.poll() is None:
@@ -80,9 +156,19 @@ class EngineWorkerMixin:
             env=engine_env,
             creationflags=CREATE_NO_WINDOW,
         )
+        self._start_engine_reader(self.proc)
         answer = None
+        deadline = time.monotonic() + 90.0
         while True:
-            line = self.proc.stdout.readline()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self._engine_stop_blocking()
+                raise RuntimeError("движок не запустился: таймаут ожидания ready")
+            try:
+                line = self._next_engine_line(self.proc, remaining)
+            except RuntimeError as error:
+                self._engine_stop_blocking()
+                raise RuntimeError("движок не запустился: " + str(error)) from error
             if not line:
                 self._engine_stop_blocking()
                 raise RuntimeError("движок не запустился")
@@ -110,15 +196,17 @@ class EngineWorkerMixin:
             return self._engine_info()
         return self._engine_start_blocking(config)
 
-    def _engine_stop_blocking(self) -> None:
+    def _engine_stop_blocking(self, unload_open: bool = True) -> None:
         """Останавливает движок Type и выгружает открытую модель (без обращения к Tk)."""
-        open_asr.unload()
-        if not self.proc:
-            return
+        if unload_open:
+            open_asr.unload()
         proc = self.proc
         self.proc = None
         self.llm_active = False
         self.llm_active_model = None
+        self._engine_queue = None
+        if not proc:
+            return
         try:
             if proc.poll() is None and proc.stdin:
                 proc.stdin.write(json.dumps({"cmd": "close", "id": 0}) + "\n")
@@ -127,19 +215,28 @@ class EngineWorkerMixin:
                     proc.wait(timeout=3)
                 except subprocess.TimeoutExpired:
                     proc.terminate()
+                    try:
+                        proc.wait(timeout=2)
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
         except Exception:
             try:
                 proc.terminate()
             except Exception:
                 pass
+        finally:
+            self._close_proc_streams(proc)
 
-    def _engine_command_blocking(self, command: dict[str, Any]) -> dict[str, Any]:
+    def _engine_command_blocking(self, command: dict[str, Any], timeout: float = 660.0) -> dict[str, Any]:
         """Отправляет команду движку и ждёт ответ (в фоновом потоке)."""
         request_id = self.next_id
         self.next_id += 1
         self.proc.stdin.write(json.dumps(dict(command, id=request_id)) + "\n")
         self.proc.stdin.flush()
-        return self._read_result(request_id)
+        return self._read_result(request_id, timeout=timeout)
 
     def _make_download_progress(self, context: Any) -> Any:
         last = [-1]
@@ -158,7 +255,8 @@ class EngineWorkerMixin:
             if job[0] == "shutdown":
                 try:
                     with self._engine_lock:
-                        self._engine_stop_blocking()
+                        # Выход из приложения сам выгружает открытую модель после остановки воркера.
+                        self._engine_stop_blocking(unload_open=False)
                 except Exception:
                     pass
                 self.events.put(("engine_stopped",))
@@ -190,12 +288,23 @@ class EngineWorkerMixin:
             self._worker_transcribe(job[1])
         elif kind == "process_text":
             self._worker_process_text(job[1])
+        elif kind == "unload_open":
+            open_asr.unload()
+        elif kind == "set_idle":
+            seconds = job[1]
+            if self.proc and self.proc.poll() is None and self.proc.stdin:
+                try:
+                    self.proc.stdin.write(json.dumps({"cmd": "set_idle", "id": 0, "seconds": seconds}) + "\n")
+                    self.proc.stdin.flush()
+                except Exception:
+                    pass
 
     def _worker_transcribe(self, job: Any) -> None:
         provider = job["provider"]
         text = ""
         asr_text = ""
         error = None
+        warning = None
         try:
             if provider == "cloud":
                 text = self.transcribe_cloud(job["path"], config=job["config"])
@@ -204,13 +313,20 @@ class EngineWorkerMixin:
                 asr_text = text
                 config = job["config"]
                 if config.get("llm_enabled") and config.get("llm_model"):
-                    text = self._request_openai_improvement(
-                        text, config.get("llm_url") or "", config.get("llm_model"), config.get("ui_language") or "ru"
-                    )
+                    try:
+                        text = self._request_openai_improvement(
+                            text, config.get("llm_url") or "", config.get("llm_model"), config.get("ui_language") or "ru"
+                        )
+                    except Exception as llm_error:
+                        # Сбой LLM не должен уничтожать уже полученный текст распознавания.
+                        text = asr_text
+                        warning = "LLM-постобработка не удалась — сохранён исходный текст распознавания: " + str(llm_error)
             else:
                 config = job["config"]
+                duration = float(job.get("duration_sec") or 0)
+                timeout = max(660.0, 4.0 * duration + 180.0)
                 self._engine_ensure_from_config(config)
-                answer = self._engine_command_blocking({"cmd": "transcribe", "wav": job["path"]})
+                answer = self._engine_command_blocking({"cmd": "transcribe", "wav": job["path"]}, timeout=timeout)
                 if answer.get("ok"):
                     text = answer.get("text", "")
                     asr_text = answer.get("asrText", "")
@@ -225,7 +341,7 @@ class EngineWorkerMixin:
                     os.remove(cleanup)
                 except OSError:
                     pass
-        self.events.put(("transcribe_done", job, text, asr_text, error))
+        self.events.put(("transcribe_done", job, text, asr_text, error, warning))
 
     def _open_transcribe_blocking(self, job: Any) -> str:
         config = job["config"]
@@ -254,12 +370,18 @@ class EngineWorkerMixin:
                     kind = "warning"
                     message = "LLM-улучшение выключено. Включите галочку «Улучшать локальной LLM» и перезапустите движок."
                 else:
-                    answer = self._engine_command_blocking({"cmd": "process", "text": source_text})
+                    answer = self._engine_command_blocking({"cmd": "process", "text": source_text}, timeout=660.0)
                     if answer.get("ok"):
-                        improved = vocab_store.apply_corrections(answer.get("text", ""), job["vocab"])
+                        improved = answer.get("text", "")
                     else:
                         kind = "error"
                         message = str(answer.get("error", "неизвестно"))
+            if improved is not None:
+                improved = vocab_store.apply_corrections(improved, job.get("vocab", {}))
+                if not str(improved).strip():
+                    kind = "warning"
+                    message = "LLM вернула пустой ответ — текст не изменён."
+                    improved = None
         except Exception as exc:
             kind = "error"
             message = str(exc)
@@ -295,9 +417,13 @@ class EngineWorkerMixin:
         self.btn_unload.config(state="disabled")
         return True
 
-    def _read_result(self, request_id: int) -> dict[str, Any]:
+    def _read_result(self, request_id: int, timeout: float = 660.0) -> dict[str, Any]:
+        deadline = time.monotonic() + timeout
         while True:
-            line = self.proc.stdout.readline()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("таймаут ожидания ответа движка")
+            line = self._next_engine_line(self.proc, remaining)
             if not line:
                 raise RuntimeError("движок завершился")
             try:

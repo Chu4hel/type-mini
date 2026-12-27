@@ -171,12 +171,32 @@ class TranscriptionMixin:
         self._open_unload_after_id = None
         if self.current_asr_provider() != "open":
             return
-        if self.recording or self.meeting_recording:
+        busy = (
+            self.recording
+            or self.meeting_recording
+            or self._pending_transcripts > 0
+            or self._worker_busy
+        )
+        acquired = (not busy) and self._engine_lock.acquire(blocking=False)
+        if not acquired:
             self._schedule_open_unload()
             return
-        open_asr.unload()
+        try:
+            open_asr.unload()
+        finally:
+            self._engine_lock.release()
         self.btn_unload.config(state="disabled")
         self.status.config(text="Движок выгружен автоматически (простой)")
+
+    def _unload_open_safely(self) -> None:
+        """Выгружает открытую модель сразу, если воркер свободен, иначе — через очередь."""
+        if self._worker_busy or not self._engine_lock.acquire(blocking=False):
+            self._submit_job(("unload_open",))
+            return
+        try:
+            open_asr.unload()
+        finally:
+            self._engine_lock.release()
 
     def improve_text_openai(self, text: str) -> str:
         """Улучшает текст через локальную OpenAI-совместимую LLM.
@@ -249,6 +269,8 @@ class TranscriptionMixin:
 
     def process_current_text(self) -> None:
         """Ставит улучшение текущего текста выбранной LLM в очередь воркера."""
+        if getattr(self, "_processing_text", False):
+            return
         source_text = self.text.get("1.0", "end").strip()
         if not source_text:
             messagebox.showinfo("Улучшение текста", "Сначала распознайте или введите текст.")
@@ -280,6 +302,7 @@ class TranscriptionMixin:
             "config": config,
             "vocab": copy.deepcopy(self.vocab),
         }
+        self._processing_text = True
         self.status.config(text="Улучшаю текст локальной LLM…")
         self.root.update_idletasks()
         self._submit_job(("process_text", job))

@@ -149,7 +149,7 @@ class RecordingMixin:
         self.root.clipboard_clear()
         if text:
             self.root.clipboard_append(text)
-        self.root.update()
+        self.root.update_idletasks()
 
     def _use_clipboard_paste(self, text: str) -> None:
         """Вставляет текст через буфер обмена и синтетический Ctrl+V.
@@ -243,35 +243,41 @@ class RecordingMixin:
             return
         self._cancel_clipboard_restore()
         text = self._paste_pending.pop(0)
-        if self._paste_restore_text is not None:
-            self._paste_session_mode = "restore"
-            self._use_clipboard_paste(text)
-            self._paste_last_text = text
-        elif self._paste_session_mode == "sendinput":
-            if win_utils.send_unicode_text(text):
-                self._paste_last_text = None
-            else:
-                self._paste_session_mode = "overwrite"
+        try:
+            if self._paste_restore_text is not None:
+                self._paste_session_mode = "restore"
                 self._use_clipboard_paste(text)
                 self._paste_last_text = text
-        elif self._paste_session_mode == "overwrite":
-            self._use_clipboard_paste(text)
-            self._paste_last_text = text
-        else:
-            kind = win_utils.clipboard_kind()
-            if kind == "other":
+            elif self._paste_session_mode == "sendinput":
                 if win_utils.send_unicode_text(text):
-                    self._paste_session_mode = "sendinput"
                     self._paste_last_text = None
                 else:
                     self._paste_session_mode = "overwrite"
                     self._use_clipboard_paste(text)
                     self._paste_last_text = text
-            else:
-                self._paste_restore_text = self._clipboard_get_text() if kind == "text" else ""
-                self._paste_session_mode = "restore"
+            elif self._paste_session_mode == "overwrite":
                 self._use_clipboard_paste(text)
                 self._paste_last_text = text
+            else:
+                kind = win_utils.clipboard_kind()
+                if kind == "other":
+                    if win_utils.send_unicode_text(text):
+                        self._paste_session_mode = "sendinput"
+                        self._paste_last_text = None
+                    else:
+                        self._paste_session_mode = "overwrite"
+                        self._use_clipboard_paste(text)
+                        self._paste_last_text = text
+                else:
+                    self._paste_restore_text = self._clipboard_get_text() if kind == "text" else ""
+                    self._paste_session_mode = "restore"
+                    self._use_clipboard_paste(text)
+                    self._paste_last_text = text
+        except Exception:
+            # Возвращаем текст в начало очереди и пробуем вставку ещё раз позже.
+            self._paste_pending.insert(0, text)
+            self._paste_retry_id = self.root.after(200, self._retry_paste_queue)
+            return
         if self._paste_pending:
             self._paste_retry_id = self.root.after(120, self._retry_paste_queue)
         elif self._paste_restore_text is not None:

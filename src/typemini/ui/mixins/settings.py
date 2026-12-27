@@ -30,7 +30,11 @@ class SettingsMixin:
         window.focus_force()
 
     def close_settings(self) -> None:
-        """Скрывает окно настроек, сохраняя его виджеты и введённые значения."""
+        """Сохраняет введённые настройки и скрывает окно настроек."""
+        try:
+            self.save_settings()
+        except Exception:
+            pass
         window = getattr(self, "settings_window", None)
         if window is not None:
             try:
@@ -69,7 +73,7 @@ class SettingsMixin:
                 self.stop_engine()
         else:
             self._cancel_open_unload()
-            open_asr.unload()
+            self._unload_open_safely()
             self.btn_unload.config(state="disabled")
         self.save_settings()
         if self.asr_provider == "open":
@@ -215,12 +219,8 @@ class SettingsMixin:
         self.idle_var.set(str(seconds))
         self.save_settings()
         if self.proc and self.proc.poll() is None:
-            try:
-                self.proc.stdin.write(json.dumps({"cmd": "set_idle", "id": 0, "seconds": seconds}) + "\n")
-                self.proc.stdin.flush()
-                self.set_ready_status()
-            except Exception:
-                pass
+            self._send_set_idle(seconds)
+            self.set_ready_status()
 
     def refresh_mics(self) -> None:
         """Обновляет список доступных устройств ввода в выпадающем списке."""
@@ -330,9 +330,14 @@ class SettingsMixin:
         Args:
             _event: Событие изменения значения (не используется).
         """
-        self.activation_mode = "hold" if self.activation_var.get() == i18n.tr("Удерживать") else "toggle"
+        old_mode = self.activation_mode
+        new_mode = "hold" if self.activation_var.get() == i18n.tr("Удерживать") else "toggle"
+        self.activation_mode = new_mode
         self.save_settings()
         if not self.restart_hotkey(self.hotkey_spec, initial=True):
+            self.activation_mode = old_mode
+            self.activation_var.set(i18n.tr("Удерживать") if old_mode == "hold" else i18n.tr("Переключатель"))
+            self.save_settings()
             messagebox.showwarning(
                 "Режим активации",
                 "Не удалось включить выбранный режим горячей клавиши; проверьте комбинацию.",
@@ -350,9 +355,8 @@ class SettingsMixin:
         if self.restart_hotkey(new_spec):
             self.save_settings()
         else:
-            self.hotkey_var.set(old_spec)
-            self.hotkey_spec = old_spec
-            self.restart_hotkey(old_spec, initial=True)
+            # restart_hotkey уже попытался вернуть прежнюю комбинацию.
+            self.hotkey_var.set(self.hotkey_spec or old_spec)
             messagebox.showerror("Горячая клавиша", f"Не удалось занять {new_spec}. Оставлена {old_spec}.")
 
     def apply_autostart(self) -> None:
@@ -375,8 +379,9 @@ class SettingsMixin:
         """Обрабатывает включение или выключение локальной LLM."""
         self.save_settings()
         if self.proc:
-            self.stop_engine()
-            self.status.config(text="Движок выгружен — настройки LLM применятся при следующем запуске")
+            stopped = self.stop_engine()
+            if stopped is not False:
+                self.status.config(text="Движок выгружен — настройки LLM применятся при следующем запуске")
 
     def on_llm_model_changed(self, _event: Any = None) -> None:
         """Обрабатывает выбор модели локальной LLM.
@@ -387,5 +392,6 @@ class SettingsMixin:
         self.llm_model = self.llm_model_label_to_id.get(self.llm_model_var.get(), "giga600m")
         self.save_settings()
         if self.proc:
-            self.stop_engine()
-            self.status.config(text="Модель LLM изменена — применится при следующем запуске")
+            stopped = self.stop_engine()
+            if stopped is not False:
+                self.status.config(text="Модель LLM изменена — применится при следующем запуске")

@@ -170,7 +170,7 @@ def _build_audio_tab(app: Any, parent: Any) -> None:
     app.save_audio_var = tk.BooleanVar(value=bool(app.settings.get("save_audio", True)))
     tk.Checkbutton(audio_row, text="Сохранять аудио", variable=app.save_audio_var, command=app.save_settings).pack(side="left")
     app.audio_var = tk.StringVar(value=app.audio_dir)
-    tk.Entry(audio_row, textvariable=app.audio_var).pack(side="left", fill="x", expand=True, padx=4)
+    tk.Entry(audio_row, textvariable=app.audio_var, state="readonly").pack(side="left", fill="x", expand=True, padx=4)
     tk.Button(audio_row, text="Папка…", command=app.pick_audio_folder).pack(side="left")
     tk.Button(audio_row, text="Очистить", command=app.clear_audio_files).pack(side="left", padx=(4, 0))
 
@@ -179,7 +179,7 @@ def _build_audio_tab(app: Any, parent: Any) -> None:
     app.note_files_var = tk.BooleanVar(value=bool(app.settings.get("note_files_enabled", False)))
     tk.Checkbutton(notes_row, text="Сохранять заметки файлами", variable=app.note_files_var, command=app.save_settings).pack(side="left")
     app.notes_var = tk.StringVar(value=app.notes_dir)
-    tk.Entry(notes_row, textvariable=app.notes_var).pack(side="left", fill="x", expand=True, padx=4)
+    tk.Entry(notes_row, textvariable=app.notes_var, state="readonly").pack(side="left", fill="x", expand=True, padx=4)
     tk.Button(notes_row, text="Папка…", command=app.pick_notes_folder).pack(side="left")
 
 
@@ -196,7 +196,7 @@ def _build_models_tab(app: Any, parent: Any) -> None:
     model_frame = tk.Frame(parent)
     model_frame.grid(row=0, column=1, sticky="ew", padx=4, pady=2)
     app.model_var = tk.StringVar(value=app.model_root)
-    tk.Entry(model_frame, textvariable=app.model_var).pack(side="left", fill="x", expand=True)
+    tk.Entry(model_frame, textvariable=app.model_var, state="readonly").pack(side="left", fill="x", expand=True)
     tk.Button(model_frame, text="Выбрать…", command=app.pick_model_folder).pack(side="left", padx=(6, 0))
     app.btn_move_models = tk.Button(model_frame, text="Перенести модели…", command=app.move_models_to_new_folder)
     app.btn_move_models.pack(side="left", padx=(6, 0))

@@ -55,7 +55,11 @@ class TextActionsMixin:
         directory = self.audio_var.get().strip() or self.audio_dir
         if not os.path.isdir(directory):
             return
-        files = [name for name in os.listdir(directory) if name.lower().endswith(".wav")]
+        try:
+            files = [name for name in os.listdir(directory) if name.lower().endswith(".wav")]
+        except OSError as error:
+            messagebox.showerror("Аудио", str(error))
+            return
         if not files:
             messagebox.showinfo("Аудио", "В папке аудио нет WAV-файлов.")
             return
