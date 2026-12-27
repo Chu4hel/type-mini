@@ -1,4 +1,5 @@
 # Фикстуры Tkinter для автотестов TypeMini: скрытый корень, фабрика приложения и ожидание событий.
+import gc
 import json
 import os
 import threading
@@ -109,6 +110,12 @@ def app_factory(monkeypatch, tk_session):
             root.destroy()
         except Exception:
             pass
+    # Собираем Tk-объекты, оставшиеся в циклических ссылках, здесь, в главном потоке:
+    # иначе GC в фоновом потоке начнёт финализировать Tk-переменные, а каждый вызов
+    # Tcl из чужого потока без запущенного mainloop ждёт ~1 с (WaitForMainloop в _tkinter.c).
+    created.clear()
+    app = root = None
+    gc.collect()
 
 
 @pytest.fixture
