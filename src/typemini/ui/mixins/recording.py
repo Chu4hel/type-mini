@@ -5,6 +5,7 @@ import wave
 import tkinter as tk  # noqa: F401  (оставлено для совместимости)
 
 from tkinter import messagebox
+from typing import Any
 
 try:
     import winsound
@@ -19,6 +20,8 @@ from ...storage import history_store as history
 
 class RecordingMixin:
     """Запись с микрофона/системного звука и вставка распознанного текста."""
+
+    PASTE_RESTORE_DELAY_MS = 300
 
     def start_audio_capture(self) -> None:
         """Запускает захват звука с выбранных источников (микрофон и/или система)."""
@@ -130,38 +133,154 @@ class RecordingMixin:
                 self.status.config(text="Ошибка")
                 messagebox.showerror("Ошибка", str(error))
 
-    def paste_text(self, text: str) -> None:
-        """Копирует текст в буфер обмена и при необходимости вставляет его в активное окно.
+    def _clipboard_get_text(self) -> str:
+        """Возвращает текущий текст системного буфера обмена."""
+        try:
+            return str(self.root.clipboard_get())
+        except Exception:
+            return ""
+
+    def _set_clipboard_text(self, text: str) -> None:
+        """Записывает текст в системный буфер обмена через Tk.
+
+        Args:
+            text: Текст для записи; пустая строка очищает буфер.
+        """
+        self.root.clipboard_clear()
+        if text:
+            self.root.clipboard_append(text)
+        self.root.update()
+
+    def _use_clipboard_paste(self, text: str) -> None:
+        """Вставляет текст через буфер обмена и синтетический Ctrl+V.
 
         Args:
             text: Текст для вставки.
         """
-        self.root.clipboard_clear()
-        self.root.clipboard_append(text)
-        self.root.update()
+        self._set_clipboard_text(text)
+        win_utils.send_ctrl_v()
+
+    def _ensure_paste_state(self) -> None:
+        """Инициализирует поля очереди вставки, если миксин использован без init_app_state."""
+        for name in (
+            "_paste_restore_text",
+            "_paste_restore_after_id",
+            "_paste_session_mode",
+            "_paste_last_text",
+        ):
+            if not hasattr(self, name):
+                setattr(self, name, None)
+
+    def paste_text(self, text: str) -> None:
+        """Вставляет текст в активное окно, если включена автовставка.
+
+        Args:
+            text: Текст для вставки.
+        """
         if not self.auto_paste_var.get():
             return
+        self._ensure_paste_state()
         self._paste_pending.append(text)
         self._flush_paste_queue()
 
     def _retry_paste_queue(self) -> None:
+        self._ensure_paste_state()
         self._paste_retry_id = None
         self._flush_paste_queue()
 
+    def _cancel_clipboard_restore(self) -> None:
+        """Отменяет отложенное восстановление буфера обмена, если оно запланировано."""
+        self._ensure_paste_state()
+        if self._paste_restore_after_id is not None:
+            try:
+                self.root.after_cancel(self._paste_restore_after_id)
+            except Exception:
+                pass
+            self._paste_restore_after_id = None
+
+    def _schedule_clipboard_restore(self) -> None:
+        """Планирует восстановление сохранённого текста буфера после вставки."""
+        self._ensure_paste_state()
+        if self._paste_restore_text is None or self._paste_restore_after_id is not None:
+            return
+        self._paste_restore_after_id = self.root.after(
+            self.PASTE_RESTORE_DELAY_MS, self._restore_clipboard_after_paste,
+        )
+
+    def _restore_clipboard_after_paste(self, _event: Any = None) -> None:
+        """Восстанавливает прежний текст буфера, если его не изменил кто-то другой.
+
+        Args:
+            _event: Необязательное событие Tk (не используется).
+        """
+        self._cancel_clipboard_restore()
+        saved = self._paste_restore_text
+        if saved is None:
+            self._paste_session_mode = None
+            return
+        if self._paste_pending:
+            # В очереди ещё есть текст: восстановление запланирует _flush_paste_queue,
+            # когда очередь опустеет.
+            return
+        self._paste_restore_text = None
+        self._paste_session_mode = None
+        current = self._clipboard_get_text()
+        pasted = self._paste_last_text
+        self._paste_last_text = None
+        if pasted is not None and current != pasted:
+            # Пользователь успел скопировать своё — не затираем буфер.
+            return
+        self._set_clipboard_text(saved)
+
     def _flush_paste_queue(self) -> None:
+        """Выполняет следующую отложенную вставку из очереди."""
+        self._ensure_paste_state()
         if not self._paste_pending or self._paste_retry_id is not None:
             return
         if win_utils.modifiers_currently_down():
             # Режим «Удерживать»: пока физически зажаты модификаторы, Ctrl+V придёт как Ctrl+Alt+V.
             self._paste_retry_id = self.root.after(60, self._retry_paste_queue)
             return
+        self._cancel_clipboard_restore()
         text = self._paste_pending.pop(0)
-        self.root.clipboard_clear()
-        self.root.clipboard_append(text)
-        self.root.update()
-        win_utils.send_ctrl_v()
+        if self._paste_restore_text is not None:
+            self._paste_session_mode = "restore"
+            self._use_clipboard_paste(text)
+            self._paste_last_text = text
+        elif self._paste_session_mode == "sendinput":
+            if win_utils.send_unicode_text(text):
+                self._paste_last_text = None
+            else:
+                self._paste_session_mode = "overwrite"
+                self._use_clipboard_paste(text)
+                self._paste_last_text = text
+        elif self._paste_session_mode == "overwrite":
+            self._use_clipboard_paste(text)
+            self._paste_last_text = text
+        else:
+            kind = win_utils.clipboard_kind()
+            if kind == "other":
+                if win_utils.send_unicode_text(text):
+                    self._paste_session_mode = "sendinput"
+                    self._paste_last_text = None
+                else:
+                    self._paste_session_mode = "overwrite"
+                    self._use_clipboard_paste(text)
+                    self._paste_last_text = text
+            else:
+                self._paste_restore_text = self._clipboard_get_text() if kind == "text" else ""
+                self._paste_session_mode = "restore"
+                self._use_clipboard_paste(text)
+                self._paste_last_text = text
         if self._paste_pending:
             self._paste_retry_id = self.root.after(120, self._retry_paste_queue)
+        elif self._paste_restore_text is not None:
+            self._schedule_clipboard_restore()
+        else:
+            # Сессия без восстановления (sendinput/overwrite): буфер наш,
+            # сбрасываем состояние, чтобы отложенный restore не затёр пользовательский.
+            self._paste_session_mode = None
+            self._paste_last_text = None
 
     def save_pcm_to_wav(self, pcm: bytes) -> str:
         """Сохраняет PCM-данные во временный WAV-файл.

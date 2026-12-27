@@ -30,11 +30,15 @@ def test_copy_paste_export_and_clear_audio(app_factory, monkeypatch, tmp_path):
     pasted = []
     monkeypatch.setattr(win_utils, "send_ctrl_v", lambda: pasted.append(1))
     app.paste_text("вставка")
-    assert app.root.clipboard_get() == "вставка"
+    assert app.root.clipboard_get() == "текст для копирования"
     assert pasted == []
     app.auto_paste_var.set(True)
+    monkeypatch.setattr(win_utils, "clipboard_kind", lambda: "text")
     app.paste_text("вставка2")
     assert pasted == [1]
+    assert app.root.clipboard_get() == "вставка2"
+    app._restore_clipboard_after_paste()
+    assert app.root.clipboard_get() == "текст для копирования"
 
     out = tmp_path / "out.txt"
     monkeypatch.setattr(mini_ui.filedialog, "asksaveasfilename", lambda **kwargs: str(out))
@@ -87,6 +91,9 @@ def test_copy_paste_export_and_clear_audio(app_factory, monkeypatch, tmp_path):
 
 def test_paste_waits_for_modifiers_release(app_factory, monkeypatch):
     app, root, messages = app_factory(settings())
+    monkeypatch.setattr(win_utils, "clipboard_kind", lambda: "text")
+    root.clipboard_clear()
+    root.clipboard_append("старое")
     state = {"down": True}
     monkeypatch.setattr(win_utils, "modifiers_currently_down", lambda: state["down"])
     sent = []
@@ -98,7 +105,7 @@ def test_paste_waits_for_modifiers_release(app_factory, monkeypatch):
     assert sent == []
     assert app._paste_retry_id is not None
     assert app._paste_pending == ["A", "B"]
-    assert app.root.clipboard_get() == "B"
+    assert app.root.clipboard_get() == "старое"
 
     state["down"] = False
     app._retry_paste_queue()
@@ -106,9 +113,140 @@ def test_paste_waits_for_modifiers_release(app_factory, monkeypatch):
     assert app.root.clipboard_get() == "A"
     assert app._paste_pending == ["B"]
     assert app._paste_retry_id is not None
+    assert app._paste_restore_after_id is None
 
     app._retry_paste_queue()
     assert sent == [1, 1]
     assert app.root.clipboard_get() == "B"
     assert app._paste_pending == []
     assert app._paste_retry_id is None
+    assert app._paste_restore_after_id is not None
+
+    app._restore_clipboard_after_paste()
+    assert app.root.clipboard_get() == "старое"
+    assert app._paste_restore_text is None
+    assert app._paste_restore_after_id is None
+
+
+def test_paste_does_not_touch_clipboard_when_auto_paste_disabled(app_factory, monkeypatch):
+    app, root, messages = app_factory(settings(auto_paste=False))
+    root.clipboard_clear()
+    root.clipboard_append("чужое")
+    sent = []
+    monkeypatch.setattr(win_utils, "send_ctrl_v", lambda: sent.append(1))
+    app.paste_text("вставка")
+    assert root.clipboard_get() == "чужое"
+    assert sent == []
+    assert app._paste_pending == []
+
+
+def test_paste_uses_sendinput_for_non_text_clipboard(app_factory, monkeypatch):
+    app, root, messages = app_factory(settings(auto_paste=True))
+    root.clipboard_clear()
+    root.clipboard_append("картинка")
+    typed = []
+    sent = []
+    monkeypatch.setattr(win_utils, "clipboard_kind", lambda: "other")
+    monkeypatch.setattr(win_utils, "send_unicode_text", lambda text: typed.append(text) or True)
+    monkeypatch.setattr(win_utils, "send_ctrl_v", lambda: sent.append(1))
+    app.paste_text("Привет")
+    assert typed == ["Привет"]
+    assert sent == []
+    assert root.clipboard_get() == "картинка"
+    assert app._paste_restore_text is None
+
+
+def test_paste_sendinput_failure_falls_back_to_clipboard_without_restore(app_factory, monkeypatch):
+    app, root, messages = app_factory(settings(auto_paste=True))
+    root.clipboard_clear()
+    root.clipboard_append("файлы")
+    typed = []
+    sent = []
+    monkeypatch.setattr(win_utils, "clipboard_kind", lambda: "other")
+    monkeypatch.setattr(win_utils, "send_unicode_text", lambda text: typed.append(text) or False)
+    monkeypatch.setattr(win_utils, "send_ctrl_v", lambda: sent.append(1))
+    app.paste_text("Текст")
+    assert typed == ["Текст"]
+    assert sent == [1]
+    assert root.clipboard_get() == "Текст"
+    assert app._paste_restore_text is None
+    assert app._paste_restore_after_id is None
+
+
+def test_paste_restore_skips_if_clipboard_changed(app_factory, monkeypatch):
+    app, root, messages = app_factory(settings(auto_paste=True))
+    monkeypatch.setattr(win_utils, "clipboard_kind", lambda: "text")
+    root.clipboard_clear()
+    root.clipboard_append("старое")
+    monkeypatch.setattr(win_utils, "send_ctrl_v", lambda: None)
+    app.paste_text("моё")
+    assert root.clipboard_get() == "моё"
+    root.clipboard_clear()
+    root.clipboard_append("пользователь скопировал")
+    app._restore_clipboard_after_paste()
+    assert root.clipboard_get() == "пользователь скопировал"
+    assert app._paste_restore_text is None
+
+
+def test_paste_restore_deferred_while_queue_not_empty(app_factory, monkeypatch):
+    app, root, messages = app_factory(settings(auto_paste=True))
+    monkeypatch.setattr(win_utils, "clipboard_kind", lambda: "text")
+    monkeypatch.setattr(win_utils, "send_ctrl_v", lambda: None)
+    root.clipboard_clear()
+    root.clipboard_append("старое")
+    app.paste_text("A")
+    assert root.clipboard_get() == "A"
+    # Имитируем: таймер восстановления сработал, пока в очереди ещё есть текст.
+    app._paste_pending.append("B")
+    app._paste_retry_id = app.root.after(120, app._retry_paste_queue)
+    app._restore_clipboard_after_paste()
+    assert app._paste_restore_text == "старое"
+    assert app._paste_restore_after_id is None
+    assert root.clipboard_get() == "A"
+    # Очередь дорабатывает и сама планирует восстановление.
+    app._retry_paste_queue()
+    assert root.clipboard_get() == "B"
+    assert app._paste_pending == []
+    assert app._paste_restore_after_id is not None
+    app._restore_clipboard_after_paste()
+    assert root.clipboard_get() == "старое"
+    assert app._paste_restore_text is None
+    assert app._paste_restore_after_id is None
+
+
+def test_paste_sendinput_does_not_schedule_restore_or_keep_state(app_factory, monkeypatch):
+    app, root, messages = app_factory(settings(auto_paste=True))
+    monkeypatch.setattr(win_utils, "clipboard_kind", lambda: "other")
+    monkeypatch.setattr(win_utils, "send_unicode_text", lambda text: True)
+    monkeypatch.setattr(win_utils, "send_ctrl_v", lambda: None)
+    root.clipboard_clear()
+    root.clipboard_append("картинка")
+    app.paste_text("Привет")
+    assert app._paste_restore_after_id is None
+    assert app._paste_restore_text is None
+    assert app._paste_session_mode is None
+    assert app._paste_last_text is None
+    # Пользователь после этого скопировал своё — отложенного restore нет, буфер не затирается.
+    root.clipboard_clear()
+    root.clipboard_append("чужое")
+    app._restore_clipboard_after_paste()
+    assert root.clipboard_get() == "чужое"
+
+
+def test_paste_state_initialized_without_init_app_state(app_factory, monkeypatch):
+    app, root, messages = app_factory(settings(auto_paste=True))
+    for name in (
+        "_paste_restore_text",
+        "_paste_restore_after_id",
+        "_paste_session_mode",
+        "_paste_last_text",
+    ):
+        delattr(app, name)
+    monkeypatch.setattr(win_utils, "clipboard_kind", lambda: "text")
+    monkeypatch.setattr(win_utils, "send_ctrl_v", lambda: None)
+    root.clipboard_clear()
+    root.clipboard_append("старое")
+    app.paste_text("новое")
+    assert root.clipboard_get() == "новое"
+    app._restore_clipboard_after_paste()
+    assert root.clipboard_get() == "старое"

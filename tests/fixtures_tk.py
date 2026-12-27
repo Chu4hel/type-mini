@@ -55,6 +55,8 @@ def app_factory(monkeypatch, tk_session):
     monkeypatch.setattr(win_utils, "list_input_devices", lambda: [])
     monkeypatch.setattr(mini_ui.wasapi_audio, "list_output_devices", lambda: [])
     monkeypatch.setattr(win_utils, "modifiers_currently_down", lambda: False)
+    monkeypatch.setattr(win_utils, "clipboard_kind", lambda: "empty")
+    monkeypatch.setattr(win_utils, "send_unicode_text", lambda text: True)
 
     def _offline_update(url):
         raise RuntimeError("offline in tests")

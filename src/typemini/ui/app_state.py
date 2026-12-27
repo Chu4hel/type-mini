@@ -79,6 +79,10 @@ def init_app_state(app: Any, root: Any) -> None:
     app._pending_transcripts = 0
     app._paste_pending = []
     app._paste_retry_id = None
+    app._paste_restore_text = None
+    app._paste_restore_after_id = None
+    app._paste_session_mode = None
+    app._paste_last_text = None
     app.llm_model = str(app.settings.get("llm_model") or "giga600m")
     if app.llm_model not in ("giga600m", "giga3b"):
         app.llm_model = "giga600m"

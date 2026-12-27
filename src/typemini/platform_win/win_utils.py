@@ -4,6 +4,7 @@ import ctypes
 import ctypes.wintypes as wt
 import os
 import threading
+import time
 import winreg
 from typing import Any, Callable, List, Optional, Tuple
 
@@ -367,6 +368,142 @@ def send_ctrl_v() -> None:
     user32.keybd_event(0x56, 0, 0, 0)
     user32.keybd_event(0x56, 0, 2, 0)
     user32.keybd_event(0x11, 0, 2, 0)
+
+
+PLAIN_TEXT_CLIPBOARD_FORMATS = {1, 7, 13, 16}  # CF_TEXT, CF_OEMTEXT, CF_UNICODETEXT, CF_LOCALE
+KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_UNICODE = 0x0004
+INPUT_KEYBOARD = 1
+ULONG_PTR = ctypes.c_size_t
+
+
+class KEYBDINPUT(ctypes.Structure):
+    """Структура Win32 KEYBDINPUT для SendInput."""
+
+    _fields_ = [
+        ("wVk", wt.WORD),
+        ("wScan", wt.WORD),
+        ("dwFlags", wt.DWORD),
+        ("time", wt.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class MOUSEINPUT(ctypes.Structure):
+    """Структура Win32 MOUSEINPUT для SendInput."""
+
+    _fields_ = [
+        ("dx", wt.LONG),
+        ("dy", wt.LONG),
+        ("mouseData", wt.DWORD),
+        ("dwFlags", wt.DWORD),
+        ("time", wt.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class HARDWAREINPUT(ctypes.Structure):
+    """Структура Win32 HARDWAREINPUT для SendInput."""
+
+    _fields_ = [("uMsg", wt.DWORD), ("wParamL", wt.WORD), ("wParamH", wt.WORD)]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT), ("hi", HARDWAREINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    """Структура Win32 INPUT для SendInput."""
+
+    _fields_ = [("type", wt.DWORD), ("u", _INPUTUNION)]
+
+
+user32.SendInput.argtypes = [wt.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+user32.SendInput.restype = wt.UINT
+
+
+def clipboard_kind() -> str:
+    """Определяет тип содержимого системного буфера обмена.
+
+    Returns:
+        "empty" — буфер пуст, "text" — в буфере только простой текст,
+        "other" — есть нетекстовые или составные форматы (картинки, файлы, HTML и т.п.).
+    """
+    opened = False
+    formats = []
+    try:
+        for _ in range(5):
+            try:
+                if user32.OpenClipboard(None):
+                    opened = True
+                    break
+            except Exception:
+                break
+            time.sleep(0.01)
+        if not opened:
+            return "other"
+        try:
+            current = 0
+            while True:
+                current = user32.EnumClipboardFormats(current)
+                if not current:
+                    break
+                formats.append(current)
+        except Exception:
+            return "other"
+    finally:
+        if opened:
+            try:
+                user32.CloseClipboard()
+            except Exception:
+                pass
+    if not formats:
+        return "empty"
+    if all(fmt in PLAIN_TEXT_CLIPBOARD_FORMATS for fmt in formats):
+        return "text"
+    return "other"
+
+
+def send_unicode_text(text: str) -> bool:
+    """Вводит текст в активное окно через SendInput с KEYEVENTF_UNICODE.
+
+    Переводы строк передаются как символ возврата каретки.
+
+    Args:
+        text: Текст для ввода.
+
+    Returns:
+        True, если все события ввода приняты системой, иначе False.
+    """
+    if not text:
+        return True
+    try:
+        normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+        scans = []
+        for char in normalized:
+            if char == "\n":
+                scans.append(0x000D)
+                continue
+            raw = char.encode("utf-16-le")
+            # Символы вне BMP занимают в UTF-16LE два 16-битных слова (суррогатную пару).
+            # wScan имеет размер 16 бит, поэтому пара передаётся двумя отдельными событиями:
+            # склеить её в одно событие SendInput невозможно, а смешение событий
+            # разных источников между half-парами — редкий, но возможный сбой.
+            for index in range(0, len(raw), 2):
+                scans.append(int.from_bytes(raw[index:index + 2], "little"))
+        events = []
+        for scan in scans:
+            down = INPUT(type=INPUT_KEYBOARD)
+            down.u.ki = KEYBDINPUT(0, scan, KEYEVENTF_UNICODE, 0, 0)
+            up = INPUT(type=INPUT_KEYBOARD)
+            up.u.ki = KEYBDINPUT(0, scan, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, 0)
+            events.append(down)
+            events.append(up)
+        array = (INPUT * len(events))(*events)
+        sent = user32.SendInput(len(events), array, ctypes.sizeof(INPUT))
+        return int(sent) == len(events)
+    except Exception:
+        return False
 
 
 def modifiers_currently_down() -> bool:
