@@ -26,3 +26,12 @@ typemini = ["engine/engine.cjs"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.chutils.ai-lint]
+# chutils is a developer-only tool; TypeMini runtime code stays on the standard
+# library so end users do not need chutils installed.
+exclude_rules = ["ChutilsIntegrationRule"]
+# win_utils.py groups tightly coupled ctypes Win32 structures and calls that
+# tests monkeypatch as a single module.
+max_file_lines = 900
+max_file_classes = 20
