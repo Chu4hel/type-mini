@@ -12,7 +12,6 @@ function resolveAddonPath() {
   const candidates = [
     process.env.GIGATYPE_ADDON,
     path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Type', 'resources', 'bin', 'gigatype_runtime.node'),
-    'E:/program/type/resources/bin/gigatype_runtime.node',
   ].filter(Boolean);
   return candidates.find((candidate) => fs.existsSync(candidate)) || candidates[1] || candidates[0];
 }
@@ -70,7 +69,10 @@ async function autoUnload() {
   const current = runtime;
   runtime = null;
   try {
-    await current.close();
+    await Promise.race([
+      current.close(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('таймаут закрытия движка')), 5000)),
+    ]);
   } catch (error) {
     process.stderr.write('engine: close on idle failed: ' + (error && error.message) + '\n');
   }
@@ -79,7 +81,7 @@ async function autoUnload() {
 
 function readWavSamples(filePath) {
   const b = fs.readFileSync(filePath);
-  if (b.toString('ascii', 0, 4) !== 'RIFF' || b.toString('ascii', 8, 12) !== 'WAVE') {
+  if (b.length < 12 || b.toString('ascii', 0, 4) !== 'RIFF' || b.toString('ascii', 8, 12) !== 'WAVE') {
     throw new Error('не WAV-файл');
   }
   let off = 12;
@@ -88,21 +90,27 @@ function readWavSamples(filePath) {
   while (off + 8 <= b.length) {
     const id = b.toString('ascii', off, off + 4);
     const size = b.readUInt32LE(off + 4);
+    const bodyStart = off + 8;
+    const bodyEnd = bodyStart + size;
+    if (bodyEnd > b.length) throw new Error('повреждённый WAV-файл: чанк выходит за пределы файла');
     if (id === 'fmt ') {
+      if (size < 16) throw new Error('повреждённый WAV-файл: короткий fmt-чанк');
       fmt = {
-        format: b.readUInt16LE(off + 8),
-        channels: b.readUInt16LE(off + 10),
-        rate: b.readUInt32LE(off + 12),
-        bits: b.readUInt16LE(off + 22),
+        format: b.readUInt16LE(bodyStart),
+        channels: b.readUInt16LE(bodyStart + 2),
+        rate: b.readUInt32LE(bodyStart + 4),
+        bits: b.readUInt16LE(bodyStart + 14),
       };
     }
-    if (id === 'data') data = b.subarray(off + 8, off + 8 + size);
-    off += 8 + size + (size % 2);
+    if (id === 'data') data = b.subarray(bodyStart, bodyEnd);
+    off = bodyEnd + (size % 2);
   }
   if (!fmt || !data) throw new Error('в WAV нет fmt/data');
-  if (fmt.format !== 1 || fmt.bits !== 16) throw new Error('нужен PCM 16-bit WAV');
+  if ((fmt.format !== 1 && fmt.format !== 0xfffe) || fmt.bits !== 16) throw new Error('нужен PCM 16-bit WAV');
+  if (fmt.channels < 1 || fmt.rate < 1) throw new Error('некорректный формат WAV');
 
   const frames = Math.floor(data.length / (2 * fmt.channels));
+  if (frames < 1) throw new Error('в WAV нет аудиосэмплов');
   const mono = new Float32Array(frames);
   for (let i = 0; i < frames; i++) {
     let sum = 0;
@@ -128,38 +136,70 @@ function readWavSamples(filePath) {
 
 function waitForText(timeoutMs, errorMessage) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pendingResult = null;
-      reject(new Error(errorMessage));
-    }, timeoutMs);
-    pendingResult = {
+    const waiter = {
       resolve: (text, asrText) => {
         clearTimeout(timer);
+        if (pendingResult === waiter) pendingResult = null;
         resolve({ text, asrText: asrText || '' });
       },
+      cancel: () => {
+        clearTimeout(timer);
+        if (pendingResult === waiter) pendingResult = null;
+      },
     };
+    const timer = setTimeout(() => {
+      if (pendingResult === waiter) pendingResult = null;
+      reject(new Error(errorMessage));
+    }, timeoutMs);
+    pendingResult = waiter;
   });
+}
+
+function cancelPending() {
+  if (pendingResult && pendingResult.cancel) pendingResult.cancel();
+  pendingResult = null;
+}
+
+function requireRuntime() {
+  if (!runtime) throw new Error('движок не загружен');
+  return runtime;
 }
 
 async function transcribe(filePath) {
   const samples = readWavSamples(filePath);
   lastAsrText = '';
-  const promise = waitForText(llmActive ? 600000 : 120000, 'таймаут распознавания');
-  runtime.startRecording();
-  const chunk = 4096;
-  for (let i = 0; i < samples.length; i += chunk) {
-    runtime.pushAudio(samples.subarray(i, Math.min(i + chunk, samples.length)));
-    await new Promise((r) => setTimeout(r, 5));
+  const durationMs = (samples.length / 16000) * 1000;
+  const timeoutMs = llmActive
+    ? Math.max(600000, Math.ceil(durationMs * 3) + 120000)
+    : Math.max(120000, Math.ceil(durationMs * 2) + 120000);
+  const promise = waitForText(timeoutMs, 'таймаут распознавания');
+  try {
+    requireRuntime().startRecording();
+    const chunk = 4096;
+    for (let i = 0; i < samples.length; i += chunk) {
+      runtime.pushAudio(samples.subarray(i, Math.min(i + chunk, samples.length)));
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    runtime.stopRecording();
+  } catch (error) {
+    cancelPending();
+    try { runtime.stopRecording(); } catch {}
+    throw error;
   }
-  runtime.stopRecording();
   return promise;
 }
 
 async function processText(text) {
   if (!llmActive) throw new Error('локальная LLM выключена');
   lastAsrText = '';
+  requireRuntime();
   const promise = waitForText(600000, 'таймаут обработки текста');
-  runtime.process(text);
+  try {
+    runtime.process(text);
+  } catch (error) {
+    cancelPending();
+    throw error;
+  }
   return promise;
 }
 
@@ -174,14 +214,15 @@ async function handle(command, id) {
   }
   if (command.cmd === 'set_llm') {
     try {
+      const rt = requireRuntime();
       const requestedModel = command.model === 'giga3b' ? 'giga3b' : command.model === 'giga600m' ? 'giga600m' : llmModel;
       const items = command.enabled ? llmFeatureItems(requestedModel) : ['llm_off'];
-      await runtime.setFeatures(items);
+      await rt.setFeatures(items);
       llmModel = requestedModel;
       llmActive = Boolean(command.enabled);
       return {
         type: 'llm_set', id, ok: true, enabled: llmActive,
-        llm_model: llmActive ? llmModel : null, features: runtime.features(),
+        llm_model: llmActive ? llmModel : null, features: rt.features(),
       };
     } catch (error) {
       return { type: 'llm_set', id, ok: false, error: error.message };
@@ -189,6 +230,7 @@ async function handle(command, id) {
   }
   if (command.cmd === 'transcribe') {
     try {
+      requireRuntime();
       const result = await transcribe(command.wav);
       return { type: 'result', id, ok: true, text: result.text, asrText: result.asrText };
     } catch (error) {
@@ -197,6 +239,7 @@ async function handle(command, id) {
   }
   if (command.cmd === 'process') {
     try {
+      requireRuntime();
       const result = await processText(String(command.text || ''));
       return { type: 'result', id, ok: true, text: result.text, asrText: result.asrText };
     } catch (error) {
@@ -205,13 +248,47 @@ async function handle(command, id) {
   }
   if (command.cmd === 'close') {
     cancelIdle();
-    await runtime?.close();
+    try {
+      if (runtime) {
+        await Promise.race([
+          runtime.close(),
+          new Promise((resolve) => setTimeout(resolve, 3000)),
+        ]);
+      }
+    } catch {}
     runtime = null;
     send({ type: 'closed', id });
     setTimeout(() => process.exit(0), 100);
     return null;
   }
   return { type: 'error', id, error: 'неизвестная команда' };
+}
+
+async function processLine(line) {
+  if (!line.trim()) return;
+  // Любая команда — активность: не даём таймеру выгрузить модель посреди работы.
+  cancelIdle();
+  let command;
+  try {
+    command = JSON.parse(line);
+  } catch {
+    send({ type: 'error', error: 'плохой JSON' });
+    scheduleIdle();
+    return;
+  }
+  if (!command || typeof command !== 'object' || Array.isArray(command)) {
+    send({ type: 'error', error: 'команда должна быть JSON-объектом' });
+    scheduleIdle();
+    return;
+  }
+  try {
+    const answer = await handle(command, command.id);
+    if (answer) send(answer);
+  } catch (error) {
+    send({ type: 'error', id: command.id, error: error.message });
+  } finally {
+    if (command.cmd !== 'close') scheduleIdle();
+  }
 }
 
 async function main() {
@@ -254,31 +331,22 @@ async function main() {
   scheduleIdle();
 
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-  rl.on('line', async (line) => {
-    if (!line.trim()) return;
-    // Любая команда — активность: не даём таймеру выгрузить модель посреди работы.
-    cancelIdle();
-    let command;
-    try {
-      command = JSON.parse(line);
-    } catch {
-      send({ type: 'error', error: 'плохой JSON' });
-      scheduleIdle();
-      return;
-    }
-    try {
-      const answer = await handle(command, command.id);
-      if (answer) send(answer);
-    } catch (error) {
-      send({ type: 'error', id: command.id, error: error.message });
-    } finally {
-      if (command.cmd !== 'close') scheduleIdle();
-    }
+  let commandQueue = Promise.resolve();
+  rl.on('line', (line) => {
+    // Команды выполняются строго по одной: pendingResult и нативный runtime — общие.
+    commandQueue = commandQueue.then(() => processLine(line)).catch((error) => {
+      send({ type: 'error', error: error && error.message ? error.message : String(error) });
+    });
   });
   rl.on('close', async () => {
     cancelIdle();
     try {
-      await runtime?.close();
+      if (runtime) {
+        await Promise.race([
+          runtime.close(),
+          new Promise((resolve) => setTimeout(resolve, 3000)),
+        ]);
+      }
     } catch {}
     process.exit(0);
   });
