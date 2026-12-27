@@ -124,7 +124,7 @@ class MONITORINFO(ctypes.Structure):
     ]
 
 
-MONITORENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, wt.HDC, ctypes.POINTER(wt.RECT), ctypes.c_size_t)
+MONITORENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, ctypes.c_void_p, wt.HDC, ctypes.POINTER(wt.RECT), ctypes.c_size_t)
 user32.EnumDisplayMonitors.argtypes = [wt.HDC, ctypes.c_void_p, MONITORENUMPROC, ctypes.c_size_t]
 user32.EnumDisplayMonitors.restype = wt.BOOL
 user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.POINTER(MONITORINFO)]
@@ -234,12 +234,16 @@ class MicRecorder:
         self._headers = []
         self._chunks = []
         self._active = False
+        self._lock = threading.Lock()
 
-    def _on_data(self, hwi, u_msg, _instance, param1, _param2):
+    def _on_data(self, hwi: Any, u_msg: int, _instance: Any, param1: int, _param2: int) -> int:
         if u_msg == WIM_DATA and self._active:
             header = ctypes.cast(param1, ctypes.POINTER(WAVEHDR)).contents
             if header.dwBytesRecorded:
-                self._chunks.append(ctypes.string_at(header.lpData, header.dwBytesRecorded))
+                data = ctypes.string_at(header.lpData, header.dwBytesRecorded)
+                with self._lock:
+                    self._chunks.append(data)
+            header.dwBytesRecorded = 0
             header.dwFlags &= ~WHDR_DONE
             winmm.waveInAddBuffer(hwi, ctypes.cast(param1, ctypes.POINTER(WAVEHDR)), ctypes.sizeof(WAVEHDR))
         return 0
@@ -272,14 +276,14 @@ class MicRecorder:
             header = WAVEHDR()
             header.lpData = ctypes.cast(buffer, ctypes.c_void_p)
             header.dwBufferLength = 16000
+            self._buffers.append(buffer)
+            self._headers.append(header)
             if winmm.waveInPrepareHeader(self._handle, ctypes.byref(header), ctypes.sizeof(WAVEHDR)) != 0:
                 self.stop()
                 raise OSError("waveInPrepareHeader failed")
             if winmm.waveInAddBuffer(self._handle, ctypes.byref(header), ctypes.sizeof(WAVEHDR)) != 0:
                 self.stop()
                 raise OSError("waveInAddBuffer failed")
-            self._buffers.append(buffer)
-            self._headers.append(header)
         if winmm.waveInStart(self._handle) != 0:
             self.stop()
             raise OSError("waveInStart failed")
@@ -297,8 +301,9 @@ class MicRecorder:
         self._handle = None
         winmm.waveInStop(handle)
         winmm.waveInReset(handle)
-        data = b"".join(self._chunks)
-        self._chunks = []
+        with self._lock:
+            data = b"".join(self._chunks)
+            self._chunks = []
         for header in self._headers:
             try:
                 winmm.waveInUnprepareHeader(handle, ctypes.byref(header), ctypes.sizeof(WAVEHDR))
@@ -325,6 +330,7 @@ class GlobalHotkey(threading.Thread):
         self.vk = vk
         self.ready = threading.Event()
         self.failed = threading.Event()
+        self._stop_event = threading.Event()
         self.hwnd = None
 
     def run(self) -> None:
@@ -342,7 +348,7 @@ class GlobalHotkey(threading.Thread):
             return
         self.ready.set()
         msg = wt.MSG()
-        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+        while not self._stop_event.is_set() and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             if msg.message == WM_HOTKEY:
                 self.callback()
             elif msg.message == WM_QUIT_MSG:
@@ -358,6 +364,7 @@ class GlobalHotkey(threading.Thread):
 
     def stop(self) -> None:
         """Останавливает поток и снимает регистрацию горячей клавиши."""
+        self._stop_event.set()
         if self.hwnd:
             user32.PostMessageW(self.hwnd, WM_QUIT_MSG, 0, 0)
 
@@ -500,8 +507,17 @@ def send_unicode_text(text: str) -> bool:
             events.append(down)
             events.append(up)
         array = (INPUT * len(events))(*events)
-        sent = user32.SendInput(len(events), array, ctypes.sizeof(INPUT))
-        return int(sent) == len(events)
+        sent = int(user32.SendInput(len(events), array, ctypes.sizeof(INPUT)))
+        if sent >= len(events):
+            return True
+        if sent < 0:
+            return False
+        remaining = events[sent:]
+        if not remaining:
+            return False
+        rest = (INPUT * len(remaining))(*remaining)
+        sent_rest = int(user32.SendInput(len(remaining), rest, ctypes.sizeof(INPUT)))
+        return sent + sent_rest >= len(events)
     except Exception:
         return False
 
@@ -525,6 +541,7 @@ def modifiers_currently_down() -> bool:
 
 
 # --- Глобальная горячая клавиша с отслеживанием нажатия/отпускания (режим «удерживать») ---
+
 WH_KEYBOARD_LL = 13
 WM_KEYDOWN = 0x0100
 WM_KEYUP = 0x0101
@@ -567,12 +584,13 @@ class GlobalKeyHook(threading.Thread):
         self.vk = vk
         self.ready = threading.Event()
         self.failed = threading.Event()
+        self._stop_event = threading.Event()
         self._hook = None
         self._proc = None
         self._thread_id = None
         self._down = False
 
-    def _mods_match(self):
+    def _mods_match(self) -> bool:
         checks = (
             (MOD_CONTROL, 0x11),
             (MOD_ALT, 0x12),
@@ -584,7 +602,7 @@ class GlobalKeyHook(threading.Thread):
                 return False
         return True
 
-    def _hook_cb(self, n_code, w_param, l_param):
+    def _hook_cb(self, n_code: int, w_param: int, l_param: int) -> int:
         if n_code == 0:
             try:
                 info = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
@@ -593,10 +611,12 @@ class GlobalKeyHook(threading.Thread):
                         if not self._down and self._mods_match():
                             self._down = True
                             self.callback("down")
+                            return 1
                     elif w_param in (WM_KEYUP, WM_SYSKEYUP):
                         if self._down:
                             self._down = False
                             self.callback("up")
+                            return 1
             except Exception:
                 pass
         return user32.CallNextHookEx(None, n_code, w_param, l_param)
@@ -611,8 +631,12 @@ class GlobalKeyHook(threading.Thread):
             self.ready.set()
             return
         self.ready.set()
+        if self._stop_event.is_set():
+            user32.UnhookWindowsHookEx(self._hook)
+            self._hook = None
+            return
         message = wt.MSG()
-        while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+        while not self._stop_event.is_set() and user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
             user32.TranslateMessage(ctypes.byref(message))
             user32.DispatchMessageW(ctypes.byref(message))
         user32.UnhookWindowsHookEx(self._hook)
@@ -620,11 +644,13 @@ class GlobalKeyHook(threading.Thread):
 
     def stop(self) -> None:
         """Останавливает поток хука клавиатуры."""
+        self._stop_event.set()
         if self._thread_id:
             user32.PostThreadMessageW(self._thread_id, WM_QUIT, 0, 0)
 
 
 # --- Системный трей (Shell_NotifyIconW + скрытое окно в отдельном потоке) ---
+
 NIM_ADD = 0
 NIM_DELETE = 2
 NIF_MESSAGE = 1
@@ -707,11 +733,12 @@ class TrayIcon(threading.Thread):
         self.tip = tip
         self.ready = threading.Event()
         self.failed = threading.Event()
+        self._stop_event = threading.Event()
         self.hwnd = None
         self._wndproc = None
         self._hicon = None
 
-    def _wnd_proc(self, hwnd, msg, wparam, lparam):
+    def _wnd_proc(self, hwnd: Any, msg: int, wparam: int, lparam: int) -> int:
         if msg == WM_TRAY_CALLBACK:
             event = lparam & 0xFFFF
             if event in (WM_LBUTTONUP, 0x0203):
@@ -754,6 +781,7 @@ class TrayIcon(threading.Thread):
             return
         hwnd = user32.CreateWindowExW(0, class_name, "TypeMiniTray", 0, 0, 0, 0, 0, None, None, instance, None)
         if not hwnd:
+            user32.UnregisterClassW(class_name, instance)
             self.failed.set()
             self.ready.set()
             return
@@ -771,11 +799,12 @@ class TrayIcon(threading.Thread):
             self.failed.set()
             self.ready.set()
             user32.DestroyWindow(hwnd)
+            user32.UnregisterClassW(class_name, instance)
             self.hwnd = None
             return
         self.ready.set()
         message = wt.MSG()
-        while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+        while not self._stop_event.is_set() and user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
             if message.message == WM_QUIT_MSG:
                 break
             user32.TranslateMessage(ctypes.byref(message))
@@ -787,5 +816,6 @@ class TrayIcon(threading.Thread):
 
     def stop(self) -> None:
         """Останавливает поток трея и удаляет иконку."""
+        self._stop_event.set()
         if self.hwnd:
             user32.PostMessageW(self.hwnd, WM_QUIT_MSG, 0, 0)

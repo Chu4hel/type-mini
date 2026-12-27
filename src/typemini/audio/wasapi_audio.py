@@ -78,7 +78,7 @@ ole32.CoCreateInstance.argtypes = [
 ole32.CoCreateInstance.restype = HRESULT
 
 
-def _call(ptr, index, restype, argtypes, *args):
+def _call(ptr: Any, index: int, restype: Any, argtypes: Any, *args: Any) -> Any:
     """Вызов метода COM по индексу в vtable."""
     vt = ctypes.cast(ptr, ctypes.POINTER(ctypes.c_void_p)).contents
     table = ctypes.cast(vt, ctypes.POINTER(ctypes.c_void_p))
@@ -86,7 +86,7 @@ def _call(ptr, index, restype, argtypes, *args):
     return fn(ptr, *args)
 
 
-def _release(ptr):
+def _release(ptr: Any) -> None:
     if ptr:
         try:
             _call(ptr, 2, wt.ULONG, [])
@@ -94,12 +94,12 @@ def _release(ptr):
             pass
 
 
-def _co_init():
+def _co_init() -> bool:
     hr = ole32.CoInitializeEx(None, COINIT_MULTITHREADED)
     return hr in (0, 1)
 
 
-def _enumerator():
+def _enumerator() -> Any:
     enumerator = ctypes.c_void_p()
     hr = ole32.CoCreateInstance(
         ctypes.byref(CLSID_MMDeviceEnumerator), None, CLSCTX_ALL,
@@ -110,7 +110,7 @@ def _enumerator():
     return enumerator
 
 
-def _device_name(device):
+def _device_name(device: Any) -> str:
     store = ctypes.c_void_p()
     try:
         hr = _call(device, 4, HRESULT, [wt.DWORD, ctypes.POINTER(ctypes.c_void_p)], 0, ctypes.byref(store))
@@ -136,7 +136,7 @@ def _device_name(device):
         _release(store)
 
 
-def _device_id(device):
+def _device_id(device: Any) -> str:
     p_id = ctypes.c_void_p()
     hr = _call(device, 5, HRESULT, [ctypes.POINTER(ctypes.c_void_p)], ctypes.byref(p_id))
     if hr != 0 or not p_id.value:
@@ -276,7 +276,7 @@ class WasapiLoopbackRecorder:
             self._thread.join(timeout=5)
         return b"".join(self._chunks)
 
-    def _run(self):
+    def _run(self) -> None:
         initialized = _co_init()
         enumerator = None
         device = None
@@ -317,10 +317,28 @@ class WasapiLoopbackRecorder:
             sample_rate = int.from_bytes(fmt[4:8], "little")
             block_align = int.from_bytes(fmt[12:14], "little")
             bits = int.from_bytes(fmt[14:16], "little")
+            if format_tag == 0xFFFE:
+                # WAVE_FORMAT_EXTENSIBLE: SubFormat GUID начинается со смещения 24.
+                extended = ctypes.string_at(fmt_ptr, 40)
+                sub_format = int.from_bytes(extended[24:28], "little")
+                if sub_format in (1, 3):
+                    format_tag = sub_format
             if channels <= 0 or sample_rate <= 0 or block_align <= 0:
                 self._error = "некорректный формат микшера"
                 return
-            is_float = bits == 32  # общий формат Windows обычно float32
+            if format_tag == 3:
+                is_float = True
+                if bits != 32:
+                    self._error = f"неподдерживаемый формат микшера (float, {bits} бит)"
+                    return
+            elif format_tag == 1:
+                is_float = False
+                if bits not in (16, 24, 32):
+                    self._error = f"неподдерживаемый формат микшера (PCM, {bits} бит)"
+                    return
+            else:
+                self._error = f"неподдерживаемый формат микшера (wFormatTag=0x{format_tag:04x})"
+                return
             hr = _call(client, 3, HRESULT,
                        [wt.DWORD, wt.DWORD, ctypes.c_longlong, ctypes.c_longlong, ctypes.c_void_p, ctypes.c_void_p],
                        AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
@@ -380,8 +398,13 @@ class WasapiLoopbackRecorder:
                             array = np.frombuffer(raw, dtype="<f4").astype(np.float32)
                         elif bits == 16:
                             array = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+                        elif bits == 32:
+                            array = np.frombuffer(raw, dtype="<i4").astype(np.float32) / 2147483648.0
                         else:
-                            array = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+                            packed = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 3).astype(np.int32)
+                            values = packed[:, 0] | (packed[:, 1] << 8) | (packed[:, 2] << 16)
+                            values = np.where(values >= 0x800000, values - 0x1000000, values)
+                            array = values.astype(np.float32) / 8388608.0
                         if channels > 1 and array.size >= channels:
                             array = array[: (array.size // channels) * channels].reshape(-1, channels).mean(axis=1)
                         resampler.feed(array)

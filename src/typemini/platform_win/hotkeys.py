@@ -14,8 +14,8 @@ def parse_hotkey(spec: str) -> Tuple[int, int]:
         Кортеж (битовая маска модификаторов, виртуальный код клавиши).
     """
     mods = MOD_NOREPEAT
-    key = "Space"
-    for part in spec.replace("+", " ").split():
+    key = None
+    for part in str(spec or "").replace("+", " ").split():
         token = part.strip().lower()
         if token in ("ctrl", "control"):
             mods |= MOD_CONTROL
@@ -26,7 +26,11 @@ def parse_hotkey(spec: str) -> Tuple[int, int]:
         elif token in ("win", "super"):
             mods |= MOD_WIN
         else:
+            if key is not None:
+                raise ValueError("в горячей клавише должна быть одна клавиша: " + key + " и " + part.strip())
             key = part.strip()
+    if key is None:
+        raise ValueError("не указана клавиша горячей клавиши")
     key_lower = key.lower()
     vk = {
         "space": 0x20, "enter": 0x0D, "tab": 0x09, "esc": 0x1B, "escape": 0x1B,
@@ -34,8 +38,10 @@ def parse_hotkey(spec: str) -> Tuple[int, int]:
         "f7": 0x76, "f8": 0x77, "f9": 0x78, "f10": 0x79, "f11": 0x7A, "f12": 0x7B,
     }.get(key_lower)
     if vk is None:
-        if len(key) == 1:
+        if len(key) == 1 and key.isascii():
             vk = ord(key.upper())
         else:
             raise ValueError("неизвестная клавиша горячей клавиши: " + key)
+    if not (mods & ~MOD_NOREPEAT):
+        raise ValueError("нужен хотя бы один модификатор: Ctrl, Alt, Shift или Win")
     return mods, vk
