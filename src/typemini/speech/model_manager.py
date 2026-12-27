@@ -4,12 +4,12 @@ import hashlib
 import json
 import os
 import shutil
+import threading
 import urllib.error
 import urllib.request
 from typing import Any, Callable
 
 RELEASE_ID = "type.v1.019.20260917"
-DEFAULT_ADDON = r"E:\program\type\resources\bin\gigatype_runtime.node"
 CDN = "https://obs.ru-moscow-1.hc.sbercloud.ru/d-ssdev-crowd/function_descriptions/gigatype-models"
 
 
@@ -23,7 +23,6 @@ def default_addon_path() -> str:
     candidates = [
         os.environ.get("GIGATYPE_ADDON"),
         os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Type", "resources", "bin", "gigatype_runtime.node"),
-        DEFAULT_ADDON,
     ]
     for candidate in candidates:
         if candidate and os.path.exists(candidate):
@@ -97,15 +96,17 @@ def model_path(model_root: str, model_id: str) -> str:
     return os.path.join(model_directory(model_root, model_id), "model.tar")
 
 
-def _write_if_changed(path, text):
+def _write_if_changed(path: str, text: str) -> None:
     try:
         with open(path, "r", encoding="utf-8") as file:
             if file.read() == text:
                 return
     except OSError:
         pass
-    with open(path, "w", encoding="utf-8") as file:
+    temp = path + ".tmp"
+    with open(temp, "w", encoding="utf-8") as file:
         file.write(text)
+    os.replace(temp, path)
 
 
 def ensure_layout(model_root: str) -> str:
@@ -155,7 +156,7 @@ def ensure_layout(model_root: str) -> str:
 COPY_CHUNK_SIZE = 4 * 1024 * 1024
 
 
-def _normalized_path(path):
+def _normalized_path(path: str) -> str:
     return os.path.normcase(os.path.abspath(path))
 
 
@@ -177,7 +178,7 @@ def is_subpath(child: str, parent: str) -> bool:
         return False
 
 
-def _has_payload(directory, ignore=("meta.json",)):
+def _has_payload(directory: str, ignore: tuple[str, ...] = ("meta.json",)) -> bool:
     """Return True when the directory contains real model files.
 
     Args:
@@ -192,6 +193,8 @@ def _has_payload(directory, ignore=("meta.json",)):
         for name in files:
             relative = os.path.relpath(os.path.join(current, name), directory)
             if os.path.normcase(relative) in ignored:
+                continue
+            if os.path.normcase(name).endswith((".part", ".moving", ".tmp")):
                 continue
             return True
     return False
@@ -209,7 +212,7 @@ def available_model_ids(model_root: str) -> list[str]:
     return [model_id for model_id in MODELS if _has_payload(model_directory(model_root, model_id))]
 
 
-def _collect_move_items(source_root, dest_root, extra=None):
+def _collect_move_items(source_root: str, dest_root: str, extra: Any = None) -> list[dict[str, Any]]:
     items = []
     for model_id in available_model_ids(source_root):
         spec = MODELS[model_id]
@@ -317,25 +320,35 @@ def move_models(
             continue
         if _has_payload(item["dest"], ignore=item["ignore"]):
             raise ValueError(f"в выбранной папке уже есть модель «{item['label']}»")
-    ensure_layout(dest_root)
+    has_type_models = any(item["id"] in MODELS for item in items)
     files = []
-    for item in items:
-        if item["source"] is None:
-            continue
-        ignored = {os.path.normcase(name) for name in item["ignore"]}
-        for current, _dirs, names in os.walk(item["source"]):
-            for name in sorted(names):
-                full = os.path.join(current, name)
-                relative = os.path.relpath(full, item["source"])
-                if os.path.normcase(relative) in ignored:
-                    continue
-                files.append((full, os.path.join(item["dest"], relative)))
-    total = sum(os.path.getsize(full) for full, _dest in files)
+    total = 0
     done = 0
     copied = []
     created_dirs = []
     temp = None
     try:
+        if has_type_models:
+            ensure_layout(dest_root)
+        else:
+            try:
+                ensure_layout(dest_root)
+            except RuntimeError:
+                # Без установленного Type переносится только открытая модель:
+                # раскладка model-cache для движка GigaType не нужна.
+                pass
+        for item in items:
+            if item["source"] is None:
+                continue
+            ignored = {os.path.normcase(name) for name in item["ignore"]}
+            for current, _dirs, names in os.walk(item["source"]):
+                for name in sorted(names):
+                    full = os.path.join(current, name)
+                    relative = os.path.relpath(full, item["source"])
+                    if os.path.normcase(relative) in ignored:
+                        continue
+                    files.append((full, os.path.join(item["dest"], relative)))
+        total = sum(os.path.getsize(full) for full, _dest in files)
         for full, dest_file in files:
             parent = os.path.dirname(dest_file)
             if not os.path.isdir(parent):
@@ -392,6 +405,24 @@ def move_models(
     }
 
 
+def _stamp_matches(target: str, spec: dict[str, Any]) -> bool:
+    """Сверяет сохранённую метку `.sha256` с описанием модели, если метка есть."""
+    stamp_path = target + ".sha256"
+    if not os.path.exists(stamp_path):
+        return True
+    try:
+        with open(stamp_path, "r", encoding="utf-8") as file:
+            stamp = json.load(file)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(stamp, dict) or stamp.get("size") != spec["bytes"]:
+        return False
+    expected = spec.get("sha256")
+    if expected and stamp.get("sha256") != expected:
+        return False
+    return True
+
+
 def is_model_downloaded(model_root: str, model_id: str) -> bool:
     """Проверяет, скачана ли модель целиком.
 
@@ -400,16 +431,19 @@ def is_model_downloaded(model_root: str, model_id: str) -> bool:
         model_id: Идентификатор модели из :data:`MODELS`.
 
     Returns:
-        ``True``, если файл модели существует и его размер совпадает с ожидаемым.
+        ``True``, если файл модели существует, его размер совпадает с ожидаемым,
+        а сохранённая метка контрольной суммы (если есть) соответствует модели.
     """
     spec = MODELS.get(model_id)
     if not spec:
         return False
     target = model_path(model_root, model_id)
     try:
-        return os.path.getsize(target) == spec["bytes"]
+        if os.path.getsize(target) != spec["bytes"]:
+            return False
     except OSError:
         return False
+    return _stamp_matches(target, spec)
 
 
 def model_status(model_root: str, model_id: str) -> dict[str, Any] | None:
@@ -430,16 +464,36 @@ def model_status(model_root: str, model_id: str) -> dict[str, Any] | None:
         size = os.path.getsize(target)
     except OSError:
         size = 0
+    try:
+        part_size = os.path.getsize(target + ".part")
+    except OSError:
+        part_size = 0
+    downloaded = size == spec["bytes"] and _stamp_matches(target, spec)
+    existing = size if size == spec["bytes"] else min(part_size, spec["bytes"])
     return {
         "id": model_id,
         "label": spec["label"],
         "hint": spec["hint"],
         "bytes": spec["bytes"],
-        "downloaded": size == spec["bytes"],
-        "existing_bytes": size,
+        "downloaded": downloaded,
+        "existing_bytes": existing,
         "path": target,
         "url": spec["url"],
     }
+
+
+_DOWNLOAD_LOCKS: dict[str, threading.Lock] = {}
+_DOWNLOAD_LOCKS_GUARD = threading.Lock()
+
+
+def _download_lock_for(path: str) -> threading.Lock:
+    key = _normalized_path(path)
+    with _DOWNLOAD_LOCKS_GUARD:
+        lock = _DOWNLOAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _DOWNLOAD_LOCKS[key] = lock
+        return lock
 
 
 def download_model(
@@ -467,8 +521,20 @@ def download_model(
     spec = MODELS.get(model_id)
     if not spec:
         raise ValueError("неизвестная модель: " + str(model_id))
-    ensure_layout(model_root)
     target = model_path(model_root, model_id)
+    with _download_lock_for(target):
+        return _download_model_locked(model_id, spec, model_root, target, progress, cancel_event)
+
+
+def _download_model_locked(
+    model_id: str,
+    spec: dict[str, Any],
+    model_root: str,
+    target: str,
+    progress: Callable[[int, int], None] | None,
+    cancel_event: Any,
+) -> str:
+    ensure_layout(model_root)
     part = target + ".part"
     total = spec["bytes"]
     os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -485,22 +551,42 @@ def download_model(
             pass
         existing = 0
 
-    headers = {"User-Agent": "TypeMini/0.3"}
+    user_agent = "TypeMini/0.4"
+    headers = {"User-Agent": user_agent}
     if existing:
         headers["Range"] = f"bytes={existing}-"
     request = urllib.request.Request(spec["url"], headers=headers)
     try:
         response = urllib.request.urlopen(request, timeout=60)
     except urllib.error.HTTPError as error:
-        if existing and error.code == 416:
+        code = error.code
+        try:
+            error.close()
+        except Exception:
+            pass
+        if existing and code == 416:
             try:
                 os.remove(part)
             except OSError:
                 pass
             existing = 0
-            response = urllib.request.urlopen(urllib.request.Request(spec["url"], headers={"User-Agent": "TypeMini/0.3"}), timeout=60)
+            try:
+                response = urllib.request.urlopen(
+                    urllib.request.Request(spec["url"], headers={"User-Agent": user_agent}), timeout=60
+                )
+            except urllib.error.HTTPError as retry_error:
+                retry_code = retry_error.code
+                try:
+                    retry_error.close()
+                except Exception:
+                    pass
+                raise RuntimeError(f"сервер моделей ответил HTTP {retry_code}") from retry_error
+            except (urllib.error.URLError, OSError) as net_error:
+                raise RuntimeError("не удалось скачать модель: " + str(net_error)) from net_error
         else:
-            raise RuntimeError(f"сервер моделей ответил HTTP {error.code}")
+            raise RuntimeError(f"сервер моделей ответил HTTP {code}") from error
+    except (urllib.error.URLError, OSError) as error:
+        raise RuntimeError("не удалось скачать модель: " + str(error)) from error
 
     hasher = hashlib.sha256()
     try:
@@ -523,7 +609,10 @@ def download_model(
             while True:
                 if cancel_event is not None and cancel_event.is_set():
                     raise RuntimeError("загрузка отменена")
-                chunk = response.read(1024 * 1024)
+                try:
+                    chunk = response.read(1024 * 1024)
+                except OSError as read_error:
+                    raise RuntimeError("не удалось скачать модель: " + str(read_error)) from read_error
                 if not chunk:
                     break
                 file.write(chunk)

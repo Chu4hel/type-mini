@@ -136,17 +136,31 @@ def is_downloaded(dest_dir: str) -> bool:
     return True
 
 
+def _safe_size(path: str) -> int:
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
 def existing_bytes(dest_dir: str) -> int:
-    """Count bytes already present in the model folder (including partial files)."""
+    """Count bytes already present in the model folder (including partial files).
+
+    Args:
+        dest_dir: Model folder.
+
+    Returns:
+        Number of already downloaded bytes, capped by the total model size.
+    """
     total = 0
     for spec in FILES:
         target = _file_path(dest_dir, spec)
-        for candidate in (target, target + ".part"):
-            try:
-                total += min(os.path.getsize(candidate), spec["bytes"])
-                break
-            except OSError:
-                continue
+        target_size = _safe_size(target)
+        if target_size == spec["bytes"]:
+            total += spec["bytes"]
+            continue
+        part_size = _safe_size(target + ".part")
+        total += min(max(target_size, part_size), spec["bytes"])
     return min(total, TOTAL_BYTES)
 
 
@@ -177,7 +191,7 @@ def _download_file(
     base_done: int,
     total: int,
     progress: Callable[[int, int], None] | None,
-    cancel_event,
+    cancel_event: Any,
 ) -> None:
     """Download one file with resume support and SHA-256 verification."""
     os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -197,17 +211,34 @@ def _download_file(
     try:
         response = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60)
     except urllib.error.HTTPError as error:
-        if existing and error.code == 416:
+        code = error.code
+        try:
+            error.close()
+        except Exception:
+            pass
+        if existing and code == 416:
             try:
                 os.remove(part)
             except OSError:
                 pass
             existing = 0
-            response = urllib.request.urlopen(
-                urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=60
-            )
+            try:
+                response = urllib.request.urlopen(
+                    urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=60
+                )
+            except urllib.error.HTTPError as retry_error:
+                retry_code = retry_error.code
+                try:
+                    retry_error.close()
+                except Exception:
+                    pass
+                raise RuntimeError(f"сервер модели ответил HTTP {retry_code}") from retry_error
+            except (urllib.error.URLError, OSError) as net_error:
+                raise RuntimeError("не удалось скачать модель: " + str(net_error)) from net_error
         else:
-            raise RuntimeError(f"сервер модели ответил HTTP {error.code}") from error
+            raise RuntimeError(f"сервер модели ответил HTTP {code}") from error
+    except (urllib.error.URLError, OSError) as error:
+        raise RuntimeError("не удалось скачать модель: " + str(error)) from error
 
     hasher = hashlib.sha256()
     try:
@@ -229,7 +260,10 @@ def _download_file(
             while True:
                 if cancel_event is not None and cancel_event.is_set():
                     raise RuntimeError("загрузка отменена")
-                chunk = response.read(1024 * 1024)
+                try:
+                    chunk = response.read(1024 * 1024)
+                except OSError as read_error:
+                    raise RuntimeError("не удалось скачать модель: " + str(read_error)) from read_error
                 if not chunk:
                     break
                 file.write(chunk)
@@ -324,14 +358,19 @@ def read_wav_mono16k(path: str) -> np.ndarray:
     Raises:
         RuntimeError: If the WAV format is unsupported.
     """
-    with wave.open(path, "rb") as wav:
-        channels = wav.getnchannels()
-        width = wav.getsampwidth()
-        rate = wav.getframerate()
-        frames = wav.getnframes()
-        if wav.getcomptype() != "NONE":
-            raise RuntimeError("нужен несжатый PCM WAV")
-        raw = wav.readframes(frames)
+    try:
+        with wave.open(path, "rb") as wav:
+            channels = wav.getnchannels()
+            width = wav.getsampwidth()
+            rate = wav.getframerate()
+            frames = wav.getnframes()
+            if wav.getcomptype() != "NONE":
+                raise RuntimeError("нужен несжатый PCM WAV")
+            raw = wav.readframes(frames)
+    except RuntimeError:
+        raise
+    except (wave.Error, EOFError, OSError) as error:
+        raise RuntimeError("не удалось прочитать WAV: " + str(error)) from error
     if width == 1:
         data = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
     elif width == 2:
@@ -502,17 +541,28 @@ class OpenAsrEngine:
 
         options = ort.SessionOptions()
         options.log_severity_level = 3
-        self._session = ort.InferenceSession(
+        session = ort.InferenceSession(
             _file_path(self.model_dir, FILES[1]),
             sess_options=options,
             providers=["CPUExecutionProvider"],
         )
         with open(_file_path(self.model_dir, FILES[3]), "r", encoding="utf-8") as file:
-            self._vocab = file.read().splitlines()
-        self._bank = mel_filterbank()
+            vocab = file.read().splitlines()
+        bank = mel_filterbank()
+        # Поля становятся видимыми только после успешной загрузки всех частей модели.
+        self._session = session
+        self._vocab = vocab
+        self._bank = bank
 
     def transcribe_chunk(self, audio: np.ndarray) -> str:
-        """Transcribe one audio chunk (up to ~20 s)."""
+        """Transcribe one audio chunk (up to ~20 s).
+
+        Args:
+            audio: Mono 16 kHz float32 samples.
+
+        Returns:
+            Recognized text for the chunk.
+        """
         with self._lock:
             self._load()
             features = extract_features(audio, self._bank)
@@ -562,11 +612,12 @@ def transcribe_wav(model_dir: str, wav_path: str) -> str:
     Returns:
         Recognized text.
     """
+    key = os.path.normcase(os.path.abspath(model_dir))
     with _ENGINE_LOCK:
-        engine = _ENGINES.get(model_dir)
+        engine = _ENGINES.get(key)
         if engine is None:
             engine = OpenAsrEngine(model_dir)
-            _ENGINES[model_dir] = engine
+            _ENGINES[key] = engine
     return engine.transcribe(wav_path)
 
 
