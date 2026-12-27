@@ -51,6 +51,28 @@ def test_fetch_latest_update(make_http_server):
         mini_ui.fetch_latest_update(base4 + "/bad")
 
 
+def test_is_newer_version():
+    assert mini_ui.is_newer_version("v0.5.0", "0.4.0") is True
+    assert mini_ui.is_newer_version("0.4.0", "0.4.0") is False
+    assert mini_ui.is_newer_version("v0.3.9", "0.4.0") is False
+    assert mini_ui.is_newer_version("1.2.10", "1.2.9") is True
+    assert mini_ui.is_newer_version("0.4.1-rc1", "0.4.0") is True
+    assert mini_ui.is_newer_version("not-a-version", "0.4.0") is False
+
+
+def test_default_update_url_targets_typemini_repo(monkeypatch):
+    import importlib
+    from typemini import app_config
+
+    monkeypatch.delenv("TYPEMINI_UPDATE_URL", raising=False)
+    monkeypatch.delenv("TYPE_UPDATE_URL", raising=False)
+    try:
+        reloaded = importlib.reload(app_config)
+        assert reloaded.UPDATE_URL == "https://api.github.com/repos/Chu4hel/type-mini/releases/latest"
+    finally:
+        importlib.reload(app_config)
+
+
 def test_seen_version_roundtrip_and_errors():
     assert mini_ui.read_seen_version() == ""
     mini_ui.write_seen_version("1.0.0")

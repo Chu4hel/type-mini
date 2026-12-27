@@ -1,4 +1,5 @@
 # Minimal English localization for TypeMini UI (Russian source strings -> English).
+
 LANGUAGE = "ru"
 
 TRANSLATIONS = {
@@ -181,11 +182,12 @@ TRANSLATIONS = {
     "Ничего не найдено по смыслу.": "Nothing found by meaning.",
     "Обновить список устройств или данных.": "Refresh device or data list.",
     "Обновления: доступна версия ": "Updates: version available ",
+    "Обновления: у вас последняя версия (": "Updates: your version is up to date (",
     "Обновления: проверить не удалось (сеть или URL)": "Updates: check failed (network or URL)",
     "Обновления: проверка не выполнялась": "Updates: not checked yet",
     "Обновления: проверяю…": "Updates: checking…",
     "Обработать текст из поля локальной LLM GigaEdit: исправить пунктуацию и формулировки. Нужна галочка LLM и скачанная модель giga600m.": "Process the text in the field with local GigaEdit LLM: fix punctuation and wording. Requires LLM enabled and the giga600m model.",
-    "Опубликована новая версия Type: ": "New Type version published: ",
+    "Опубликована новая версия TypeMini: ": "New TypeMini version published: ",
     "Открыть": "Open",
     "Открыть выбранный элемент.": "Open the selected item.",
     "Открыть индивидуальный словарь: свои слова/термины и автозамены для слов, которые нейросеть распознаёт неправильно.": "Open custom dictionary: personal words/terms and replacements for words the model misrecognizes.",
@@ -210,7 +212,7 @@ TRANSLATIONS = {
     "Применить изменённое значение и сохранить его в настройках.": "Apply the changed value and save it to settings.",
     "Применять автозамены": "Apply replacements",
     "Принудительно выгрузить модель распознавания из памяти. При следующей записи движок загрузит её снова.": "Force-unload the recognition model from memory. It will be loaded again on the next recording.",
-    "Проверить, появилась ли новая версия Type. Обновление не скачивается и не устанавливается автоматически — только уведомление.": "Check whether a new Type version is available. Updates are not downloaded or installed automatically — notification only.",
+    "Проверить, появилась ли новая версия TypeMini. Обновление не скачивается и не устанавливается автоматически — только уведомление.": "Check whether a new TypeMini version is available. Updates are not downloaded or installed automatically — notification only.",
     "Путь к локальному файлу .ics или ссылка на .ics (например, приватная ссылка Google Календаря).": "Path to a local .ics file or .ics URL (e.g. a Google Calendar private URL).",
     "Размещает окно на дополнительном мониторе, если он подключён.": "Places the window on the secondary monitor when connected.",
     "Распознать заранее записанный WAV-файл: локальным движком GigaAM или через облачный API, если он включён. Запись с микрофона не используется.": "Transcribe a pre-recorded WAV file using the local GigaAM engine or cloud API if enabled. Microphone recording is not used.",
@@ -425,8 +427,9 @@ PHRASES = [
     ("Событий на ближайшие 30 дней нет.", "No events in the next 30 days."),
     ("Укажите путь к файлу .ics или ссылку на .ics (например, приватную ссылку Google Календаря).", "Specify a path to an .ics file or an .ics URL (e.g. a Google Calendar private URL)."),
     ("Автообновление отключено — скачайте и установите вручную.", "Auto-update is disabled — download and install manually."),
-    ("Опубликована новая версия Type: ", "A new Type version is available: "),
+    ("Опубликована новая версия TypeMini: ", "A new TypeMini version is available: "),
     ("Обновления: доступна версия ", "Updates: available version "),
+    ("Обновления: у вас последняя версия (", "Updates: your version is up to date ("),
     ("Обновления: проверить не удалось (сеть или URL)", "Updates: check failed (network or URL)"),
     ("Обновления: проверяю…", "Updates: checking…"),
     ("Обновления: проверка не выполнялась", "Updates: not checked yet"),

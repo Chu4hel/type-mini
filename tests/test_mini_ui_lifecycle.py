@@ -18,10 +18,16 @@ def test_update_events_and_async_check(app_factory, root_update, monkeypatch):
     app.check_updates_async()
     root_update(root, lambda: mini_ui.read_seen_version() == "9.9.9")
     assert "доступна версия 9.9.9" in app.update_label.cget("text")
-    assert any("Опубликована новая версия Type: 9.9.9" in message[2] for message in messages)
+    assert any("Опубликована новая версия TypeMini: 9.9.9" in message[2] for message in messages)
 
     count = len(messages)
     app._handle_update_event(("update", {"version": "9.9.9", "url": "u"}))
+    assert len(messages) == count
+
+    monkeypatch.setattr(updates, "fetch_latest_update", lambda url: {"version": "0.1.0", "url": ""})
+    app.check_updates_async()
+    root_update(root, lambda: "у вас последняя версия" in app.update_label.cget("text"))
+    assert "(0.4.0)" in app.update_label.cget("text")
     assert len(messages) == count
 
 

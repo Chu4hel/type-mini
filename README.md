@@ -79,7 +79,7 @@ Optional environment variables:
 | `GIGATYPE_BUNDLED_MODEL_ROOT` | Folder containing bundled `core.tar`, `asr`, `llm_passthrough` |
 | `TYPE_IDLE_UNLOAD_SEC` | Default idle unload timeout in seconds (default 120) |
 | `TYPE_HOTKEY` | Default hotkey (default `Ctrl+Alt+Space`) |
-| `TYPE_UPDATE_URL` | URL used by the update checker (defaults to the GigaType releases API) |
+| `TYPEMINI_UPDATE_URL` | URL used by the update checker (defaults to the TypeMini releases API, `Chu4hel/type-mini`); `TYPE_UPDATE_URL` is kept as a fallback alias |
 | `TYPE_LLM_ENABLED` | `1` to start engine with local LLM enabled |
 | `TYPE_LLM_MODEL` | `giga600m` or `giga3b` |
 | `TYPE_EMBEDDING_DIR` | Folder with local MiniLM `model.onnx` and `tokenizer.json` for semantic search |

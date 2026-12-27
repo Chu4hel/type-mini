@@ -11,9 +11,10 @@ try:
 except ValueError:
     IDLE_UNLOAD_SEC = 120
 HOTKEY_SPEC = os.environ.get("TYPE_HOTKEY", "Ctrl+Alt+Space")
-UPDATE_URL = os.environ.get(
-    "TYPE_UPDATE_URL",
-    "https://api.github.com/repos/mishanaer/GigaType2/releases/latest",
+UPDATE_URL = (
+    os.environ.get("TYPEMINI_UPDATE_URL")
+    or os.environ.get("TYPE_UPDATE_URL")
+    or "https://api.github.com/repos/Chu4hel/type-mini/releases/latest"
 )
 SETTINGS_DIR = os.path.join(os.environ.get("APPDATA", ""), "TypeMini")
 SETTINGS_FILE = os.path.join(SETTINGS_DIR, "settings.json")
