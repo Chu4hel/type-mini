@@ -20,6 +20,16 @@ class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
     ]
 
 
+_kernel32 = ctypes.windll.kernel32
+_psapi = ctypes.windll.psapi
+_kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+_kernel32.OpenProcess.restype = wt.HANDLE
+_psapi.GetProcessMemoryInfo.argtypes = [wt.HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS), wt.DWORD]
+_psapi.GetProcessMemoryInfo.restype = wt.BOOL
+_kernel32.CloseHandle.argtypes = [wt.HANDLE]
+_kernel32.CloseHandle.restype = wt.BOOL
+
+
 def private_mb(pid: int) -> float:
     """Возвращает объём приватной памяти процесса в мегабайтах.
 
@@ -31,16 +41,14 @@ def private_mb(pid: int) -> float:
     """
     if not pid:
         return 0.0
-    k32 = ctypes.windll.kernel32
-    psapi = ctypes.windll.psapi
-    handle = k32.OpenProcess(0x1000, False, int(pid))
+    handle = _kernel32.OpenProcess(0x1000, False, int(pid))
     if not handle:
         return 0.0
     try:
         counters = PROCESS_MEMORY_COUNTERS()
         counters.cb = ctypes.sizeof(counters)
-        if not psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+        if not _psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
             return 0.0
         return counters.PagefileUsage / 1048576.0
     finally:
-        k32.CloseHandle(handle)
+        _kernel32.CloseHandle(handle)

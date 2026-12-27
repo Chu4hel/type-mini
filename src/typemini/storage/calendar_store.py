@@ -2,9 +2,13 @@
 import calendar as calendar_mod
 import datetime as dt
 import os
+import re
 import urllib.request
 import uuid
 from typing import Any, Dict, List, Optional
+
+_UNESCAPE_RE = re.compile(r"\\([\\nN,;])")
+_UNESCAPE_MAP = {"\\": "\\", "n": "\n", "N": "\n", ",": ",", ";": ";"}
 
 
 def _unfold(text: str) -> List[str]:
@@ -37,9 +41,7 @@ def _parse_datetime(value: Optional[str]) -> Optional[dt.datetime]:
 
 
 def _unescape(value: str) -> str:
-    return (
-        value.replace("\\n", "\n").replace("\\N", "\n").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
-    )
+    return _UNESCAPE_RE.sub(lambda match: _UNESCAPE_MAP[match.group(1)], value)
 
 
 def parse_ics(text: str) -> List[Dict[str, Any]]:

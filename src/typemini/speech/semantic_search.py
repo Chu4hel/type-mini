@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 from typing import Any
 
 import numpy as np
@@ -27,7 +28,7 @@ _SYNONYM_GROUPS = (
 )
 
 
-def _stem(word):
+def _stem(word: str) -> str:
     word = word.lower().replace("ё", "е")
     for ending in _RU_ENDINGS:
         if word.endswith(ending) and len(word) - len(ending) >= 3:
@@ -35,12 +36,12 @@ def _stem(word):
     return word
 
 
-def _tokens(text):
+def _tokens(text: Any) -> list[str]:
     words = re.findall(r"[а-яa-z0-9]+", str(text or "").lower().replace("ё", "е"))
     return [_stem(word) for word in words if len(word) > 1]
 
 
-def _synonym_groups():
+def _synonym_groups() -> dict[str, set[int]]:
     mapping = {}
     for index, group in enumerate(_SYNONYM_GROUPS):
         for word in group:
@@ -52,7 +53,7 @@ def _synonym_groups():
 _SYNONYM_MAP = _synonym_groups()
 
 
-def _lexical_score(query_tokens, text):
+def _lexical_score(query_tokens: Any, text: Any) -> float:
     if not query_tokens:
         return 0.0
     doc_tokens = _tokens(text)
@@ -91,6 +92,12 @@ def _lexical_score(query_tokens, text):
     return min(1.0, score)
 
 
+def _entry_text(entry: dict[str, Any]) -> str:
+    """Возвращает текст записи строкой; None превращается в пустую строку."""
+    value = entry.get("text")
+    return "" if value is None else str(value)
+
+
 class SemanticSearchError(RuntimeError):
     """Ошибка локального семантического поиска и загрузки модели эмбеддингов."""
 
@@ -104,6 +111,15 @@ class SemanticIndex:
         self._session = None
         self._cache = {}
         self._id_to_vector = {}
+        self._lock = threading.RLock()
+        self.last_error = None
+
+    def unload(self) -> None:
+        """Освобождает загруженную модель эмбеддингов и кэш векторов."""
+        with self._lock:
+            self._session = None
+            self._tokenizer = None
+            self._cache.clear()
 
     def available(self) -> bool:
         """Проверяет наличие файлов локальной модели эмбеддингов.
@@ -116,28 +132,29 @@ class SemanticIndex:
             and os.path.isfile(os.path.join(self.model_dir, "tokenizer.json"))
         )
 
-    def _load(self):
-        if self._session is not None:
-            return
-        if not self.available():
-            raise SemanticSearchError(
-                "не найдена локальная модель эмбеддингов: " + self.model_dir
-            )
-        try:
-            import onnxruntime as ort
-            from tokenizers import Tokenizer
-        except Exception as error:
-            raise SemanticSearchError("нет onnxruntime/tokenizers: " + str(error))
-        try:
-            tokenizer = Tokenizer.from_file(os.path.join(self.model_dir, "tokenizer.json"))
-            tokenizer.enable_truncation(max_length=256)
-            session = ort.InferenceSession(
-                os.path.join(self.model_dir, "model.onnx"), providers=["CPUExecutionProvider"]
-            )
-        except Exception as error:
-            raise SemanticSearchError("не удалось загрузить модель эмбеддингов: " + str(error))
-        self._tokenizer = tokenizer
-        self._session = session
+    def _load(self) -> None:
+        with self._lock:
+            if self._session is not None:
+                return
+            if not self.available():
+                raise SemanticSearchError(
+                    "не найдена локальная модель эмбеддингов: " + self.model_dir
+                )
+            try:
+                import onnxruntime as ort
+                from tokenizers import Tokenizer
+            except Exception as error:
+                raise SemanticSearchError("нет onnxruntime/tokenizers: " + str(error))
+            try:
+                tokenizer = Tokenizer.from_file(os.path.join(self.model_dir, "tokenizer.json"))
+                tokenizer.enable_truncation(max_length=256)
+                session = ort.InferenceSession(
+                    os.path.join(self.model_dir, "model.onnx"), providers=["CPUExecutionProvider"]
+                )
+            except Exception as error:
+                raise SemanticSearchError("не удалось загрузить модель эмбеддингов: " + str(error))
+            self._tokenizer = tokenizer
+            self._session = session
 
     def embed(self, texts: list[str]) -> np.ndarray:
         """Вычисляет нормированные эмбеддинги для списка текстов.
@@ -148,30 +165,31 @@ class SemanticIndex:
         Returns:
             Массив формы ``(len(texts), 384)`` типа ``float32``.
         """
-        self._load()
         if not texts:
             return np.zeros((0, 384), dtype=np.float32)
-        encodings = self._tokenizer.encode_batch([str(text or "") for text in texts])
-        max_len = max(1, max(len(item.ids) for item in encodings))
-        batch = len(encodings)
-        input_ids = np.zeros((batch, max_len), dtype=np.int64)
-        attention = np.zeros((batch, max_len), dtype=np.int64)
-        for index, item in enumerate(encodings):
-            length = min(len(item.ids), max_len)
-            input_ids[index, :length] = item.ids[:length]
-            attention[index, :length] = item.attention_mask[:length]
-        feeds = {"input_ids": input_ids, "attention_mask": attention}
-        for model_input in self._session.get_inputs():
-            if model_input.name == "token_type_ids":
-                feeds["token_type_ids"] = np.zeros_like(input_ids)
-        output = self._session.run(None, feeds)[0]
-        mask = attention[..., None].astype(np.float32)
-        summed = (output * mask).sum(axis=1)
-        counts = np.clip(mask.sum(axis=1), 1e-9, None)
-        vectors = summed / counts
-        norms = np.linalg.norm(vectors, axis=1, keepdims=True)
-        vectors = vectors / np.clip(norms, 1e-9, None)
-        return vectors.astype(np.float32)
+        with self._lock:
+            self._load()
+            encodings = self._tokenizer.encode_batch([str(text or "") for text in texts])
+            max_len = max(1, max(len(item.ids) for item in encodings))
+            batch = len(encodings)
+            input_ids = np.zeros((batch, max_len), dtype=np.int64)
+            attention = np.zeros((batch, max_len), dtype=np.int64)
+            for index, item in enumerate(encodings):
+                length = min(len(item.ids), max_len)
+                input_ids[index, :length] = item.ids[:length]
+                attention[index, :length] = item.attention_mask[:length]
+            feeds = {"input_ids": input_ids, "attention_mask": attention}
+            for model_input in self._session.get_inputs():
+                if model_input.name == "token_type_ids":
+                    feeds["token_type_ids"] = np.zeros_like(input_ids)
+            output = self._session.run(None, feeds)[0]
+            mask = attention[..., None].astype(np.float32)
+            summed = (output * mask).sum(axis=1)
+            counts = np.clip(mask.sum(axis=1), 1e-9, None)
+            vectors = summed / counts
+            norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+            vectors = vectors / np.clip(norms, 1e-9, None)
+            return vectors.astype(np.float32)
 
     def search(
         self,
@@ -192,13 +210,13 @@ class SemanticIndex:
             Список пар ``(запись, оценка)``, отсортированный по убыванию оценки.
         """
         query = str(query or "").strip()
-        if not query:
+        if not query or limit <= 0:
             return []
-        entries = [entry for entry in entries if str(entry.get("text", "")).strip()]
+        entries = [entry for entry in entries if _entry_text(entry).strip()]
         if not entries:
             return []
         query_tokens = _tokens(query)
-        lexical_scores = [_lexical_score(query_tokens, entry.get("text", "")) for entry in entries]
+        lexical_scores = [_lexical_score(query_tokens, _entry_text(entry)) for entry in entries]
         embedding_scores = None
         try:
             query_vector = self.embed([query])[0]
@@ -206,7 +224,7 @@ class SemanticIndex:
             missing_indexes = []
             missing_texts = []
             for index, entry in enumerate(entries):
-                text = str(entry.get("text", ""))
+                text = _entry_text(entry)
                 key = hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
                 if key in self._cache:
                     vectors.append(self._cache[key])
@@ -216,6 +234,8 @@ class SemanticIndex:
                     missing_texts.append(text)
             if missing_texts:
                 computed = self.embed(missing_texts)
+                if len(self._cache) > 4000:
+                    self._cache.clear()
                 for position, index in enumerate(missing_indexes):
                     text = missing_texts[position]
                     key = hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
@@ -223,8 +243,10 @@ class SemanticIndex:
                     vectors[index] = computed[position]
             matrix = np.vstack(vectors)
             embedding_scores = matrix @ query_vector
-        except Exception:
+            self.last_error = None
+        except Exception as error:
             # Если модель эмбеддингов недоступна, остаётся гибридный лексический поиск.
+            self.last_error = str(error)
             embedding_scores = np.zeros(len(entries), dtype=np.float32)
         combined = []
         for index in range(len(entries)):

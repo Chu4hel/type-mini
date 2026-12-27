@@ -16,6 +16,15 @@ def _ensure_dir(path: str) -> None:
     os.makedirs(path, exist_ok=True)
 
 
+def _entry_timestamp(entry: Dict[str, Any]) -> float:
+    """Возвращает timestamp записи как число; некорректное значение заменяется нулём."""
+    value = entry.get("timestamp", 0)
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def add_entry(
     text: str,
     asr_text: str = "",
@@ -45,16 +54,25 @@ def add_entry(
         "duration_sec": round(float(duration_sec), 2),
     }
     _ensure_dir(APP_DIR)
+    prefix = ""
+    try:
+        if os.path.getsize(HISTORY_FILE) > 0:
+            with open(HISTORY_FILE, "rb") as existing:
+                existing.seek(-1, os.SEEK_END)
+                if existing.read(1) != b"\n":
+                    prefix = "\n"
+    except OSError:
+        prefix = ""
     with open(HISTORY_FILE, "a", encoding="utf-8") as file:
-        file.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        file.write(prefix + json.dumps(entry, ensure_ascii=False) + "\n")
     return entry
 
 
-def load_history(limit: int = 1000) -> List[Dict[str, Any]]:
+def load_history(limit: Optional[int] = 1000) -> List[Dict[str, Any]]:
     """Загружает записи истории в порядке убывания времени.
 
     Args:
-        limit: Максимальное количество возвращаемых записей.
+        limit: Максимальное количество возвращаемых записей (None — без ограничения).
 
     Returns:
         Список записей истории.
@@ -74,10 +92,10 @@ def load_history(limit: int = 1000) -> List[Dict[str, Any]]:
                         entries.append(entry)
                 except ValueError:
                     continue
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return []
-    entries.sort(key=lambda item: item.get("timestamp", 0), reverse=True)
-    return entries[:limit]
+    entries.sort(key=_entry_timestamp, reverse=True)
+    return entries[:limit] if limit is not None else entries
 
 
 def search_history(query: Optional[str], limit: int = 500) -> List[Dict[str, Any]]:
@@ -91,7 +109,7 @@ def search_history(query: Optional[str], limit: int = 500) -> List[Dict[str, Any
         Список найденных записей истории.
     """
     query = (query or "").strip().lower()
-    entries = load_history(limit=5000)
+    entries = load_history(limit=None)
     if not query:
         return entries[:limit]
     return [
@@ -119,7 +137,10 @@ def format_entry_time(entry: Dict[str, Any]) -> str:
     Returns:
         Строка с датой и временем записи.
     """
-    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(entry.get("timestamp", 0)))
+    try:
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(_entry_timestamp(entry)))
+    except (OSError, OverflowError, ValueError):
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(0))
 
 
 def format_entry(entry: Dict[str, Any]) -> str:
@@ -189,9 +210,12 @@ def note_file_path(entry: Dict[str, Any], notes_dir: Optional[str] = None) -> st
         Путь к файлу заметки.
     """
     directory = notes_dir or DEFAULT_NOTES_DIR
-    day = time.strftime("%Y-%m-%d", time.localtime(entry.get("timestamp", time.time())))
-    stamp = time.strftime("%H-%M-%S", time.localtime(entry.get("timestamp", time.time())))
-    return os.path.join(directory, day, f"Type-{stamp}.txt")
+    timestamp = _entry_timestamp(entry) or time.time()
+    day = time.strftime("%Y-%m-%d", time.localtime(timestamp))
+    stamp = time.strftime("%H-%M-%S", time.localtime(timestamp))
+    entry_id = "".join(ch for ch in str(entry.get("id") or "") if ch.isalnum())[:8]
+    suffix = f"-{entry_id}" if entry_id else ""
+    return os.path.join(directory, day, f"Type-{stamp}{suffix}.txt")
 
 
 def save_note_file(entry: Dict[str, Any], notes_dir: Optional[str] = None) -> str:
@@ -236,9 +260,19 @@ def remove_entry(entry_id: str) -> None:
     Args:
         entry_id: Идентификатор удаляемой записи.
     """
-    entries = load_history(limit=100000)
+    entries = load_history(limit=None)
     kept = [entry for entry in entries if entry.get("id") != entry_id]
     _ensure_dir(APP_DIR)
-    with open(HISTORY_FILE, "w", encoding="utf-8") as file:
-        for entry in kept:
-            file.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    temp = HISTORY_FILE + ".tmp"
+    try:
+        with open(temp, "w", encoding="utf-8") as file:
+            for entry in kept:
+                file.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        os.replace(temp, HISTORY_FILE)
+    except OSError:
+        try:
+            if os.path.exists(temp):
+                os.remove(temp)
+        except OSError:
+            pass
+        raise

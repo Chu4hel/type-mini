@@ -25,9 +25,15 @@ def save_settings_file(data: dict) -> None:
     Args:
         data: Словарь настроек для записи.
     """
+    temp = SETTINGS_FILE + ".tmp"
     try:
         os.makedirs(SETTINGS_DIR, exist_ok=True)
-        with open(SETTINGS_FILE, "w", encoding="utf-8") as file:
+        with open(temp, "w", encoding="utf-8") as file:
             json.dump(data, file, ensure_ascii=False, indent=2)
+        os.replace(temp, SETTINGS_FILE)
     except OSError:
-        pass
+        try:
+            if os.path.isfile(temp):
+                os.remove(temp)
+        except OSError:
+            pass
